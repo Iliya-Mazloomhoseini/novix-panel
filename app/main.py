@@ -1056,6 +1056,7 @@ async def update_order(
     return RedirectResponse("/orders", status_code=303)
 
 
+
 @app.get("/users", response_class=HTMLResponse)
 async def users_page(request: Request, q: str = ""):
     if not logged_in(request):
@@ -1064,11 +1065,10 @@ async def users_page(request: Request, q: str = ""):
     async with Session() as s:
         query = select(User).order_by(User.id.desc()).limit(200)
 
-        if q.strip():
-            if q.strip().isdigit():
-                query = select(User).where(
-                    User.telegram_id == int(q.strip())
-                )
+        if q.strip() and q.strip().isdigit():
+            query = select(User).where(
+                User.telegram_id == int(q.strip())
+            )
 
         rows = (await s.execute(query)).scalars().all()
 
@@ -1105,7 +1105,9 @@ async def users_page(request: Request, q: str = ""):
     </section>
     """
     return layout(content, "users")
-    @app.get("/products/{product_id}/edit", response_class=HTMLResponse)
+
+
+@app.get("/products/{product_id}/edit", response_class=HTMLResponse)
 async def edit_product_page(request: Request, product_id: int):
     if not logged_in(request):
         return RedirectResponse("/", status_code=303)
@@ -1120,10 +1122,13 @@ async def edit_product_page(request: Request, product_id: int):
     <section class="panel">
       <div class="panel-title">ویرایش محصول #{p.id}</div>
       <form method="post" action="/products/{p.id}/edit">
+
         <div class="field">
           <label>نام محصول</label>
-          <input class="input" name="name" value="{e(p.name)}" required>
+          <input class="input" name="name"
+                 value="{e(p.name)}" required>
         </div>
+
         <div class="field">
           <label>نوع محصول</label>
           <select class="input" name="product_type">
@@ -1131,25 +1136,32 @@ async def edit_product_page(request: Request, product_id: int):
             <option value="premium" {"selected" if p.product_type == "premium" else ""}>تلگرام پرمیوم</option>
           </select>
         </div>
+
         <div class="form-grid">
           <div class="field">
             <label>قیمت جم</label>
-            <input class="input" type="number" min="0" name="price_gem" value="{p.price_gem}">
+            <input class="input" type="number" min="0"
+                   name="price_gem" value="{p.price_gem}">
           </div>
+
           <div class="field">
             <label>قیمت تومان</label>
-            <input class="input" type="number" min="0" name="price_toman" value="{p.price_toman}">
+            <input class="input" type="number" min="0"
+                   name="price_toman" value="{p.price_toman}">
           </div>
         </div>
+
         <div class="field">
           <label>توضیحات</label>
           <textarea class="input" name="description">{e(p.description)}</textarea>
         </div>
+
         <button class="btn">ذخیره تغییرات</button>
         <a class="btn gray" href="/products">بازگشت</a>
       </form>
     </section>
     """
+
     return layout(content, "products")
 
 
