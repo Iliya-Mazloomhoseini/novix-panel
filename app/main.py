@@ -1,4 +1,4 @@
-```python
+
 import os
 import json
 import asyncio
@@ -1776,4 +1776,3 @@ async def users_page(request: Request, q: str = ""):
     """
 
     return page_layout(content, "users", "مدیریت کاربران")
-```
