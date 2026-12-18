@@ -231,7 +231,6 @@ async def get_telegram_receipt(file_id: str):
 
     return await asyncio.to_thread(download)
 
-
 async def receipt_response(file_id: str):
     try:
         content, content_type = await get_telegram_receipt(file_id)
@@ -246,21 +245,30 @@ async def receipt_response(file_id: str):
             },
         )
 
-    except Exception:
+    except Exception as exc:
+        token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+
+        # ثبت خطا بدون افشای توکن
+        error_message = str(exc).replace(token, "[REDACTED]") if token else str(exc)
+
+        print(
+            f"[RECEIPT ERROR] "
+            f"{type(exc).__name__}: {error_message}",
+            flush=True,
+        )
+
         return HTMLResponse(
             """
             <html lang="fa" dir="rtl">
             <meta charset="UTF-8">
             <body style="font-family:sans-serif;background:#090b16;color:white;padding:30px">
                 <h3>دریافت فیش ناموفق بود.</h3>
-                <p>ممکن است فایل در تلگرام در دسترس نباشد یا توکن پنل درست تنظیم نشده باشد.</p>
+                <p>لطفاً لاگ پنل را بررسی کنید.</p>
             </body>
             </html>
             """,
             status_code=502,
         )
-
-
 @app.get("/receipts/order/{order_id}")
 async def view_order_receipt(request: Request, order_id: int):
     check = login_required(request)
