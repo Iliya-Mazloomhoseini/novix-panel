@@ -1810,6 +1810,7 @@ async def orders_page(request: Request):
     return page("سفارش‌ها", content, request)
 
 
+
 @app.get("/orders/{order_id}", response_class=HTMLResponse)
 async def order_detail(request: Request, order_id: int):
     if not login_required(request):
@@ -1823,55 +1824,450 @@ async def order_detail(request: Request, order_id: int):
 
         delivery = decrypt_text(order.config_encrypted)
 
+    status_names = {
+        "pending": "در انتظار",
+        "pending_delivery": "در انتظار تحویل",
+        "awaiting_service": "در انتظار سرویس",
+        "approved": "تأیید شده",
+        "completed": "تکمیل شده",
+        "rejected": "رد شده",
+        "cancelled": "لغو شده",
+    }
+
+    status_colors = {
+        "pending": "yellow",
+        "pending_delivery": "purple",
+        "awaiting_service": "blue",
+        "approved": "green",
+        "completed": "green",
+        "rejected": "red",
+        "cancelled": "red",
+    }
+
+    status_name = status_names.get(order.status, order.status)
+    status_color = status_colors.get(order.status, "purple")
+
     receipt = (
-        f'<a class="btn secondary" href="/receipts/order/{order.id}">مشاهده فیش پرداخت</a>'
-        if order.receipt_file_id else "فیشی ثبت نشده است"
+        f'<a class="od-receipt" href="/receipts/order/{order.id}">'
+        '↗ مشاهده فیش پرداخت</a>'
+        if order.receipt_file_id
+        else '<span class="od-no-receipt">فیشی برای این سفارش ثبت نشده است</span>'
     )
 
     content = f"""
-    <h1>مدیریت سفارش #{order.id}</h1>
+    <style>
+        .order-page {{
+            max-width: 1200px;
+            margin: auto;
+        }}
 
-    <div class="card">
-        <h2>اطلاعات سفارش</h2>
-        <p>شناسه تلگرام: <b>{order.telegram_id}</b></p>
-        <p>محصول: <b>{e(order.product_name)}</b></p>
-        <p>نوع محصول: <b>{e(order.product_type)}</b></p>
-        <p>مبلغ: <b>{gems(order.amount_gem)}</b></p>
-        <p>مبلغ تومانی: <b>{money(order.amount_toman)}</b></p>
-        <p>گیرنده: <b>{e(order.recipient or '-')}</b></p>
-        <p>وضعیت فعلی: <span class="tag">{e(order.status)}</span></p>
-        <p>تاریخ ثبت: {e(order.created_at)}</p>
-        <p>{receipt}</p>
-    </div>
+        .order-heading {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            flex-wrap: wrap;
+            margin-bottom: 25px;
+        }}
 
-    <div class="card">
-        <h2>اطلاعات تحویل محصول</h2>
-        <div class="notice">
-            لینک یا کانفیگ VPN را اینجا وارد کن.
-            برای تلگرام پرمیوم هم می‌توانی توضیحات فعال‌سازی را ثبت کنی.
-            اطلاعات با کلید رمزنگاری پنل ذخیره می‌شوند.
+        .order-heading h1 {{
+            margin: 0;
+            padding: 0;
+            border: 0;
+            font-size: 27px;
+        }}
+
+        .order-subtitle {{
+            color: #9489a9;
+            font-size: 12px;
+            margin-top: 5px;
+        }}
+
+        .od-status {{
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 9px 16px;
+            border-radius: 30px;
+            font-size: 12px;
+            font-weight: 800;
+            border: 1px solid;
+        }}
+
+        .od-status.green {{
+            color: #50e0ae;
+            background: #39d6a015;
+            border-color: #39d6a044;
+        }}
+
+        .od-status.red {{
+            color: #ff829c;
+            background: #ff668515;
+            border-color: #ff668544;
+        }}
+
+        .od-status.yellow {{
+            color: #f5ca6b;
+            background: #f5ca6b15;
+            border-color: #f5ca6b44;
+        }}
+
+        .od-status.purple {{
+            color: #c3a0ff;
+            background: #9561ff18;
+            border-color: #9561ff55;
+        }}
+
+        .od-status.blue {{
+            color: #83c8ff;
+            background: #399fff15;
+            border-color: #399fff44;
+        }}
+
+        .od-panel {{
+            background: linear-gradient(145deg, #1d1930, #141221);
+            border: 1px solid #342944;
+            border-radius: 21px;
+            padding: 25px;
+            margin-bottom: 22px;
+            box-shadow: 0 15px 40px #0003;
+        }}
+
+        .od-panel-title {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 23px;
+        }}
+
+        .od-panel-icon {{
+            width: 43px;
+            height: 43px;
+            display: grid;
+            place-items: center;
+            border-radius: 13px;
+            background: linear-gradient(135deg, #9561ff33, #f45bb522);
+            border: 1px solid #9561ff44;
+            font-size: 19px;
+        }}
+
+        .od-panel-title h2 {{
+            margin: 0;
+            font-size: 16px;
+            color: #f3eaff;
+        }}
+
+        .od-panel-title small {{
+            color: #9286a7;
+            font-size: 11px;
+        }}
+
+        .od-grid {{
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 13px;
+        }}
+
+        .od-info {{
+            background: #100e1c;
+            border: 1px solid #302642;
+            border-radius: 15px;
+            padding: 17px;
+            min-width: 0;
+            transition: .2s;
+        }}
+
+        .od-info:hover {{
+            border-color: #9561ff88;
+            transform: translateY(-2px);
+        }}
+
+        .od-info-label {{
+            color: #9488a9;
+            font-size: 11px;
+            margin-bottom: 8px;
+        }}
+
+        .od-info-value {{
+            color: #f7f2ff;
+            font-size: 14px;
+            font-weight: 800;
+            overflow-wrap: anywhere;
+        }}
+
+        .od-info-value.price {{
+            color: #c4a0ff;
+            font-size: 19px;
+        }}
+
+        .od-extra {{
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 13px;
+            margin-top: 13px;
+        }}
+
+        .od-receipt {{
+            display: inline-flex;
+            padding: 10px 15px;
+            border-radius: 10px;
+            color: #d3b5ff;
+            background: #9561ff18;
+            border: 1px solid #9561ff55;
+            font-size: 12px;
+            font-weight: 700;
+        }}
+
+        .od-no-receipt {{
+            color: #a69ab8;
+            font-size: 12px;
+        }}
+
+        .od-delivery-note {{
+            background: #9561ff12;
+            border: 1px solid #9561ff33;
+            border-radius: 13px;
+            padding: 14px 17px;
+            color: #c8b7e5;
+            font-size: 12px;
+            line-height: 2;
+            margin-bottom: 22px;
+        }}
+
+        .od-field-label {{
+            display: block;
+            color: #e2d5f5;
+            font-size: 13px;
+            font-weight: 700;
+            margin: 15px 0 8px;
+        }}
+
+        .od-textarea {{
+            width: 100%;
+            min-height: 190px;
+            background: #0c0a16;
+            color: #f7f2ff;
+            border: 1px solid #403252;
+            border-radius: 14px;
+            padding: 17px;
+            font-family: inherit;
+            font-size: 13px;
+            line-height: 2;
+            resize: vertical;
+            outline: none;
+            transition: .2s;
+        }}
+
+        .od-textarea:focus {{
+            border-color: #a477ff;
+            box-shadow: 0 0 0 3px #9561ff20;
+        }}
+
+        .od-select {{
+            width: 100%;
+            background: #0c0a16;
+            color: white;
+            border: 1px solid #403252;
+            border-radius: 13px;
+            padding: 14px;
+            font-family: inherit;
+            font-size: 13px;
+            margin-top: 7px;
+            outline: none;
+        }}
+
+        .od-actions {{
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 22px;
+        }}
+
+        .od-save {{
+            border: 0;
+            border-radius: 12px;
+            padding: 13px 25px;
+            background: linear-gradient(110deg, #8955f5, #dc50ad);
+            color: white;
+            font-family: inherit;
+            font-weight: 800;
+            font-size: 13px;
+            cursor: pointer;
+            box-shadow: 0 7px 22px #925cff35;
+        }}
+
+        .od-back {{
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 12px 22px;
+            border-radius: 12px;
+            background: #30263f;
+            color: #e5d9f5;
+            font-size: 12px;
+            font-weight: 700;
+        }}
+
+        @media(max-width: 950px) {{
+            .od-grid {{
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+        }}
+
+        @media(max-width: 520px) {{
+            .od-panel {{
+                padding: 17px;
+            }}
+
+            .od-grid, .od-extra {{
+                grid-template-columns: 1fr 1fr;
+                gap: 9px;
+            }}
+
+            .od-info {{
+                padding: 13px;
+            }}
+
+            .od-info-value {{
+                font-size: 12px;
+            }}
+
+            .order-heading h1 {{
+                font-size: 21px;
+            }}
+
+            .od-actions > * {{
+                flex: 1;
+                text-align: center;
+            }}
+        }}
+    </style>
+
+    <div class="order-page">
+
+        <div class="order-heading">
+            <div>
+                <h1>سفارش #{order.id}</h1>
+                <div class="order-subtitle">
+                    مدیریت و بررسی جزئیات سفارش مشتری
+                </div>
+            </div>
+
+            <div class="od-status {status_color}">
+                ● {e(status_name)}
+            </div>
         </div>
 
-        <form method="post" action="/orders/{order.id}/update">
-            <label>لینک یا کانفیگ / پیام تحویل به مشتری</label>
-            <textarea name="delivery" placeholder="اطلاعات تحویل را اینجا وارد کن...">{e(delivery)}</textarea>
+        <section class="od-panel">
+            <div class="od-panel-title">
+                <div class="od-panel-icon">◈</div>
+                <div>
+                    <h2>اطلاعات سفارش</h2>
+                    <small>مشخصات و جزئیات خرید مشتری</small>
+                </div>
+            </div>
 
-            <label>وضعیت سفارش</label>
-            <select name="status">
-                <option value="pending" {'selected' if order.status == 'pending' else ''}>در انتظار</option>
-                <option value="pending_delivery" {'selected' if order.status == 'pending_delivery' else ''}>در انتظار تحویل</option>
-                <option value="awaiting_service" {'selected' if order.status == 'awaiting_service' else ''}>در انتظار سرویس</option>
-                <option value="approved" {'selected' if order.status == 'approved' else ''}>تأیید شده</option>
-                <option value="completed" {'selected' if order.status == 'completed' else ''}>تکمیل شده</option>
-                <option value="rejected" {'selected' if order.status == 'rejected' else ''}>رد شده</option>
-                <option value="cancelled" {'selected' if order.status == 'cancelled' else ''}>لغو شده</option>
-            </select>
+            <div class="od-grid">
+                <div class="od-info">
+                    <div class="od-info-label">شناسه تلگرام</div>
+                    <div class="od-info-value">{e(order.telegram_id)}</div>
+                </div>
 
-            <button class="btn">ذخیره و اعمال وضعیت</button>
-            <a class="btn secondary" href="/orders">بازگشت</a>
-        </form>
+                <div class="od-info">
+                    <div class="od-info-label">محصول خریداری‌شده</div>
+                    <div class="od-info-value">{e(order.product_name)}</div>
+                </div>
+
+                <div class="od-info">
+                    <div class="od-info-label">نوع محصول</div>
+                    <div class="od-info-value">{e(order.product_type)}</div>
+                </div>
+
+                <div class="od-info">
+                    <div class="od-info-label">مبلغ پرداختی</div>
+                    <div class="od-info-value price">{e(gems(order.amount_gem))}</div>
+                </div>
+            </div>
+
+            <div class="od-extra">
+                <div class="od-info">
+                    <div class="od-info-label">مبلغ تومانی</div>
+                    <div class="od-info-value">{e(money(order.amount_toman))}</div>
+                </div>
+
+                <div class="od-info">
+                    <div class="od-info-label">گیرنده</div>
+                    <div class="od-info-value">{e(order.recipient or '-')}</div>
+                </div>
+
+                <div class="od-info">
+                    <div class="od-info-label">تاریخ ثبت سفارش</div>
+                    <div class="od-info-value">{e(order.created_at)}</div>
+                </div>
+
+                <div class="od-info">
+                    <div class="od-info-label">مدرک پرداخت</div>
+                    <div class="od-info-value">{receipt}</div>
+                </div>
+            </div>
+        </section>
+
+        <section class="od-panel">
+            <div class="od-panel-title">
+                <div class="od-panel-icon">✦</div>
+                <div>
+                    <h2>تحویل محصول</h2>
+                    <small>ارسال اطلاعات خرید برای مشتری</small>
+                </div>
+            </div>
+
+            <div class="od-delivery-note">
+                اطلاعات VPN یا توضیحات فعال‌سازی تلگرام پرمیوم را وارد کن.
+                اطلاعات تحویل با کلید رمزنگاری پنل ذخیره می‌شوند.
+                پس از تکمیل سفارش، پیام تحویل برای مشتری ارسال خواهد شد.
+            </div>
+
+            <form method="post" action="/orders/{order.id}/update">
+
+                <label class="od-field-label">
+                    لینک یا کانفیگ VPN / پیام تحویل به مشتری
+                </label>
+
+                <textarea
+                    class="od-textarea"
+                    name="delivery"
+                    placeholder="اطلاعات تحویل مشتری را اینجا وارد کن..."
+                >{e(delivery)}</textarea>
+
+                <label class="od-field-label">
+                    وضعیت سفارش
+                </label>
+
+                <select class="od-select" name="status">
+                    <option value="pending" {'selected' if order.status == 'pending' else ''}>در انتظار</option>
+                    <option value="pending_delivery" {'selected' if order.status == 'pending_delivery' else ''}>در انتظار تحویل</option>
+                    <option value="awaiting_service" {'selected' if order.status == 'awaiting_service' else ''}>در انتظار سرویس</option>
+                    <option value="approved" {'selected' if order.status == 'approved' else ''}>تأیید شده</option>
+                    <option value="completed" {'selected' if order.status == 'completed' else ''}>تکمیل شده</option>
+                    <option value="rejected" {'selected' if order.status == 'rejected' else ''}>رد شده</option>
+                    <option value="cancelled" {'selected' if order.status == 'cancelled' else ''}>لغو شده</option>
+                </select>
+
+                <div class="od-actions">
+                    <button type="submit" class="od-save">
+                        ✓ ذخیره و اعمال تغییرات
+                    </button>
+
+                    <a href="/orders" class="od-back">
+                        بازگشت به سفارش‌ها
+                    </a>
+                </div>
+            </form>
+        </section>
+
     </div>
     """
+
     return page("جزئیات سفارش", content, request)
 
 
