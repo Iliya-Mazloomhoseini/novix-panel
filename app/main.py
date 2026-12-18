@@ -1,10 +1,15 @@
-
+```python
 import os
-from html import escape
+import json
+import asyncio
+import urllib.request
+import urllib.parse
+import urllib.error
 from contextlib import asynccontextmanager
+from html import escape
 
 from fastapi import FastAPI, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
 from sqlalchemy import select, func, desc
@@ -46,11 +51,13 @@ async def lifespan(app: FastAPI):
     async with Session() as s:
         async with s.begin():
             vault = await s.get(GemVault, 1)
+
             if vault is None:
                 s.add(GemVault(id=1, balance=100000))
                 await s.flush()
 
                 s.add(GemLedger(
+                    telegram_id=None,
                     amount=100000,
                     transaction_type="initial",
                     balance_after=100000,
@@ -71,7 +78,7 @@ app.add_middleware(
 
 
 # =========================
-# ابزارها
+# ابزارهای عمومی
 # =========================
 
 def safe(value):
@@ -119,7 +126,11 @@ def status_badge(status):
     }
 
     css = status if status in (
-        "pending", "approved", "rejected", "completed", "cancelled"
+        "pending",
+        "approved",
+        "rejected",
+        "completed",
+        "cancelled",
     ) else ""
 
     return (
@@ -128,6 +139,171 @@ def status_badge(status):
         f'</span>'
     )
 
+
+# =========================
+# دریافت امن فیش از تلگرام
+# =========================
+
+async def get_telegram_receipt(file_id: str):
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
+
+    if not file_id:
+        raise ValueError("Receipt file ID is empty")
+
+    def download():
+        api_url = (
+            f"https://api.telegram.org/bot{token}/getFile"
+        )
+
+        payload = json.dumps({
+            "file_id": file_id
+        }).encode("utf-8")
+
+        api_request = urllib.request.Request(
+            api_url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "No-vix-Admin/1.0",
+            },
+            method="POST",
+        )
+
+        with urllib.request.urlopen(
+            api_request,
+            timeout=20,
+        ) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        if not result.get("ok"):
+            raise RuntimeError("Telegram getFile failed")
+
+        file_path = result.get("result", {}).get("file_path")
+
+        if not file_path:
+            raise RuntimeError("Telegram did not return file path")
+
+        # مسیر فایل از پاسخ رسمی تلگرام دریافت می‌شود.
+        encoded_path = urllib.parse.quote(file_path, safe="/")
+
+        download_url = (
+            f"https://api.telegram.org/file/bot{token}/{encoded_path}"
+        )
+
+        file_request = urllib.request.Request(
+            download_url,
+            headers={"User-Agent": "No-vix-Admin/1.0"},
+        )
+
+        with urllib.request.urlopen(
+            file_request,
+            timeout=30,
+        ) as response:
+            content = response.read(20 * 1024 * 1024 + 1)
+            content_type = response.headers.get(
+                "Content-Type",
+                "application/octet-stream",
+            ).split(";")[0].strip().lower()
+
+        if len(content) > 20 * 1024 * 1024:
+            raise RuntimeError("Receipt file is too large")
+
+        # بعضی فایل‌های PDF ممکن است با octet-stream برگردند.
+        if content_type == "application/octet-stream":
+            guessed_type = None
+
+            import mimetypes
+            guessed_type, _ = mimetypes.guess_type(file_path)
+
+            if guessed_type:
+                content_type = guessed_type
+
+        if not (
+            content_type.startswith("image/")
+            or content_type == "application/pdf"
+        ):
+            raise RuntimeError("Unsupported receipt file type")
+
+        return content, content_type
+
+    return await asyncio.to_thread(download)
+
+
+async def receipt_response(file_id: str):
+    try:
+        content, content_type = await get_telegram_receipt(file_id)
+
+        return Response(
+            content=content,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": "inline",
+                "Cache-Control": "no-store, private",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    except Exception:
+        return HTMLResponse(
+            """
+            <html lang="fa" dir="rtl">
+            <meta charset="UTF-8">
+            <body style="font-family:sans-serif;background:#090b16;color:white;padding:30px">
+                <h3>دریافت فیش ناموفق بود.</h3>
+                <p>ممکن است فایل در تلگرام در دسترس نباشد یا توکن پنل درست تنظیم نشده باشد.</p>
+            </body>
+            </html>
+            """,
+            status_code=502,
+        )
+
+
+@app.get("/receipts/order/{order_id}")
+async def view_order_receipt(request: Request, order_id: int):
+    check = login_required(request)
+    if check:
+        return check
+
+    async with Session() as s:
+        order = await s.get(Order, order_id)
+
+        if order is None or not order.receipt_file_id:
+            return HTMLResponse(
+                "برای این سفارش فیشی ثبت نشده است.",
+                status_code=404,
+            )
+
+        file_id = order.receipt_file_id
+
+    return await receipt_response(file_id)
+
+
+@app.get("/receipts/topup/{topup_id}")
+async def view_topup_receipt(request: Request, topup_id: int):
+    check = login_required(request)
+    if check:
+        return check
+
+    async with Session() as s:
+        topup = await s.get(GemTopup, topup_id)
+
+        if topup is None or not topup.receipt_file_id:
+            return HTMLResponse(
+                "برای این درخواست شارژ فیشی ثبت نشده است.",
+                status_code=404,
+            )
+
+        file_id = topup.receipt_file_id
+
+    return await receipt_response(file_id)
+
+
+# =========================
+# قالب اصلی پنل
+# =========================
 
 def page_layout(content, active="dashboard", title="پنل مدیریت"):
     nav_items = [
@@ -143,6 +319,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 
     for url, key, label, icon in nav_items:
         selected = "active" if active == key else ""
+
         nav += f"""
         <a class="nav-link {selected}" href="{url}">
             <span>{icon}</span><span>{label}</span>
@@ -156,6 +333,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{safe(title)} | No-vix</title>
+
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
 
@@ -323,6 +501,7 @@ label {{color:#c5c8dc;font-size:13px}}
 .empty {{text-align:center;padding:35px;color:var(--muted)}}
 .search {{display:flex;gap:10px;align-items:center}}
 .search input {{margin:0}}
+
 .mobile-menu {{display:none}}
 
 .mobile-nav {{
@@ -333,6 +512,21 @@ label {{color:#c5c8dc;font-size:13px}}
 
 .mobile-nav.open {{display:block}}
 .mobile-nav a {{display:block;padding:10px;color:var(--muted)}}
+
+.receipt-frame {{
+    width:100%;
+    height:650px;
+    border:1px solid var(--border);
+    border-radius:14px;
+    background:#fff;
+}}
+
+.receipt-box {{
+    padding:15px;
+    border:1px solid var(--border);
+    border-radius:14px;
+    margin-top:15px;
+}}
 
 @media(max-width:1000px) {{
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -348,18 +542,23 @@ label {{color:#c5c8dc;font-size:13px}}
     .form-grid {{grid-template-columns:1fr;gap:0}}
     .topbar h1 {{font-size:19px}}
     .mobile-menu {{display:inline-flex}}
+    .receipt-frame {{height:450px}}
 }}
 </style>
 </head>
+
 <body>
 <div class="app">
+
 <aside class="sidebar">
     <div class="brand">
         <div class="brand-icon">N</div>
         <span>No-vix</span>
     </div>
+
     <div class="nav-title">مدیریت فروشگاه</div>
     {nav}
+
     <div style="position:absolute;bottom:22px;right:16px;left:16px">
         <a class="nav-link" href="/logout">🚪 خروج از پنل</a>
         <div class="muted" style="padding:10px">No-vix Admin Panel</div>
@@ -372,15 +571,18 @@ label {{color:#c5c8dc;font-size:13px}}
             <h1>{safe(title)}</h1>
             <div class="muted">مدیریت فروشگاه نوویکس</div>
         </div>
+
         <button class="btn mobile-menu"
           onclick="document.getElementById('mobileNav').classList.toggle('open')">
           ☰ منو
         </button>
     </div>
+
     <div class="mobile-nav" id="mobileNav">
         {nav}
         <a href="/logout">🚪 خروج</a>
     </div>
+
     {content}
 </main>
 </div>
@@ -448,11 +650,14 @@ button{{
     <h1>ورود به پنل نوویکس</h1>
     <p>برای ورود، اطلاعات مدیر را وارد کنید.</p>
     {error_html}
+
     <form method="post" action="/login">
         <label>نام کاربری</label>
         <input name="username" required autocomplete="username">
+
         <label>رمز عبور</label>
         <input name="password" type="password" required autocomplete="current-password">
+
         <button type="submit">ورود به پنل</button>
     </form>
 </div>
@@ -560,16 +765,19 @@ async def dashboard(request: Request):
             <div class="stat-value">{money(users_count or 0)}</div>
             <div class="stat-label">کل کاربران</div>
         </div>
+
         <div class="stat">
             <div class="stat-icon">💰</div>
             <div class="stat-value">{money(pending_topups or 0)}</div>
             <div class="stat-label">شارژهای در انتظار</div>
         </div>
+
         <div class="stat">
             <div class="stat-icon">🧾</div>
             <div class="stat-value">{money(pending_orders or 0)}</div>
             <div class="stat-label">سفارش‌های در انتظار</div>
         </div>
+
         <div class="stat">
             <div class="stat-icon">💎</div>
             <div class="stat-value">{money(vault_balance)}</div>
@@ -579,12 +787,14 @@ async def dashboard(request: Request):
 
     <div class="panel">
         <h2>وضعیت فروشگاه</h2>
+
         <div class="stats">
             <div class="stat">
                 <div class="stat-icon">📦</div>
                 <div class="stat-value">{money(active_products or 0)}</div>
                 <div class="stat-label">محصول فعال</div>
             </div>
+
             <div class="stat">
                 <div class="stat-icon">⚙️</div>
                 <div class="stat-value">فعال</div>
@@ -595,6 +805,7 @@ async def dashboard(request: Request):
 
     <div class="panel">
         <h2>آخرین سفارش‌ها</h2>
+
         <div class="table-wrap">
         <table>
             <thead>
@@ -647,9 +858,11 @@ async def products_page(request: Request):
             <td>
                 <div class="actions">
                     <a class="btn small" href="/products/{p.id}/edit">✏️ ویرایش</a>
+
                     <form method="post" action="/products/{p.id}/toggle">
                         <button class="btn small yellow" type="submit">{toggle_text}</button>
                     </form>
+
                     <form method="post" action="/products/{p.id}/delete"
                       onsubmit="return confirm('محصول حذف شود؟')">
                         <button class="btn small red" type="submit">حذف</button>
@@ -665,6 +878,7 @@ async def products_page(request: Request):
     content = """
     <div class="panel">
         <h2>افزودن محصول جدید</h2>
+
         <p class="muted">
             برای VPN هر دو قیمت تومان و جم را وارد کن؛ مشتری فقط قیمت جم را می‌بیند و با جم پرداخت می‌کند.
             تلگرام پرمیوم با پرداخت تومانی و ارسال رسید ثبت می‌شود.
@@ -676,6 +890,7 @@ async def products_page(request: Request):
                     <label>نام محصول</label>
                     <input name="name" required placeholder="مثلاً VPN یک ماهه">
                 </div>
+
                 <div>
                     <label>نوع محصول</label>
                     <select name="product_type" required>
@@ -683,11 +898,13 @@ async def products_page(request: Request):
                         <option value="premium">Telegram Premium</option>
                     </select>
                 </div>
+
                 <div>
                     <label>قیمت به جم (برای VPN)</label>
                     <input name="price_gem" type="number" min="0" value="0">
                     <small class="muted">مثلاً 7؛ در فروشگاه با 💎 نمایش داده می‌شود.</small>
                 </div>
+
                 <div>
                     <label>قیمت به تومان</label>
                     <input name="price_toman" type="number" min="0" value="0">
@@ -697,19 +914,25 @@ async def products_page(request: Request):
 
             <label>توضیحات محصول</label>
             <textarea name="description" rows="3" placeholder="توضیحات محصول..."></textarea>
+
             <button class="btn" type="submit">➕ افزودن محصول</button>
         </form>
     </div>
 
     <div class="panel">
         <h2>لیست محصولات</h2>
+
         <div class="table-wrap">
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th><th>نام</th><th>نوع</th>
-                    <th>قیمت فروش</th><th>قیمت تومان</th>
-                    <th>وضعیت</th><th>عملیات</th>
+                    <th>شناسه</th>
+                    <th>نام</th>
+                    <th>نوع</th>
+                    <th>قیمت فروش</th>
+                    <th>قیمت تومان</th>
+                    <th>وضعیت</th>
+                    <th>عملیات</th>
                 </tr>
             </thead>
             <tbody>""" + rows + """</tbody>
@@ -781,6 +1004,7 @@ async def edit_product_page(request: Request, product_id: int):
     content = f"""
     <div class="panel">
         <h2>ویرایش محصول #{product.id}</h2>
+
         <form method="post" action="/products/{product.id}/edit">
             <label>نام محصول</label>
             <input name="name" value="{safe(product.name)}" required>
@@ -796,6 +1020,7 @@ async def edit_product_page(request: Request, product_id: int):
                     <label>قیمت جم (برای VPN)</label>
                     <input name="price_gem" type="number" min="0" value="{product.price_gem}">
                 </div>
+
                 <div>
                     <label>قیمت تومان</label>
                     <input name="price_toman" type="number" min="0" value="{product.price_toman}">
@@ -861,6 +1086,7 @@ async def toggle_product(request: Request, product_id: int):
     async with Session() as s:
         async with s.begin():
             product = await s.get(Product, product_id)
+
             if product:
                 product.is_active = not product.is_active
 
@@ -885,7 +1111,6 @@ async def delete_product(request: Request, product_id: int):
                 )
 
                 if existing_order:
-                    # حفظ سوابق سفارش‌ها؛ محصول فقط غیرفعال می‌شود.
                     product.is_active = False
                 else:
                     await s.delete(product)
@@ -905,6 +1130,7 @@ async def vault_page(request: Request):
 
     async with Session() as s:
         vault = await s.get(GemVault, 1)
+
         ledger_rows = (
             await s.execute(
                 select(GemLedger)
@@ -945,23 +1171,31 @@ async def vault_page(request: Request):
     <div class="panel">
         <h2>افزودن موجودی به خزانه</h2>
         <p class="muted">برای ثبت موجودی اولیه یا افزایش دستی خزانه.</p>
+
         <form method="post" action="/vault/add">
             <label>مقدار جم</label>
             <input name="amount" type="number" min="1" required>
+
             <label>توضیحات</label>
             <input name="description" placeholder="توضیح تراکنش">
+
             <button class="btn" type="submit">➕ افزایش موجودی خزانه</button>
         </form>
     </div>
 
     <div class="panel">
         <h2>تاریخچه تراکنش‌های خزانه</h2>
+
         <div class="table-wrap">
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th><th>نوع تراکنش</th><th>مقدار</th>
-                    <th>موجودی پس از تراکنش</th><th>توضیحات</th><th>تاریخ</th>
+                    <th>شناسه</th>
+                    <th>نوع تراکنش</th>
+                    <th>مقدار</th>
+                    <th>موجودی پس از تراکنش</th>
+                    <th>توضیحات</th>
+                    <th>تاریخ</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -998,6 +1232,7 @@ async def add_vault_balance(
             vault.balance += amount
 
             s.add(GemLedger(
+                telegram_id=None,
                 amount=amount,
                 transaction_type="admin_add",
                 balance_after=vault.balance,
@@ -1038,6 +1273,7 @@ async def topups_page(request: Request):
                   onsubmit="return confirm('شارژ تأیید شود؟')">
                     <button class="btn small green" type="submit">تأیید</button>
                 </form>
+
                 <form method="post" action="/topups/{t.id}/reject"
                   onsubmit="return confirm('این شارژ رد شود؟')">
                     <button class="btn small red" type="submit">رد</button>
@@ -1045,7 +1281,13 @@ async def topups_page(request: Request):
             </div>
             """
 
-        receipt = "ثبت شده" if t.receipt_file_id else "ندارد"
+        if t.receipt_file_id:
+            receipt = (
+                f'<a class="btn small" href="/receipts/topup/{t.id}" '
+                f'target="_blank" rel="noopener">مشاهده فیش</a>'
+            )
+        else:
+            receipt = '<span class="muted">ثبت نشده</span>'
 
         rows += f"""
         <tr>
@@ -1065,13 +1307,23 @@ async def topups_page(request: Request):
     content = f"""
     <div class="panel">
         <h2>درخواست‌های شارژ جم</h2>
-        <p class="muted">با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.</p>
+
+        <p class="muted">
+            با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.
+            برای بررسی رسید روی «مشاهده فیش» کلیک کن.
+        </p>
+
         <div class="table-wrap">
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th><th>شناسه تلگرام</th><th>مقدار جم</th>
-                    <th>مبلغ پرداختی</th><th>رسید</th><th>وضعیت</th><th>عملیات</th>
+                    <th>شناسه</th>
+                    <th>شناسه تلگرام</th>
+                    <th>مقدار جم</th>
+                    <th>مبلغ پرداختی</th>
+                    <th>رسید</th>
+                    <th>وضعیت</th>
+                    <th>عملیات</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -1092,7 +1344,9 @@ async def approve_topup(request: Request, topup_id: int):
     async with Session() as s:
         async with s.begin():
             topup = await s.get(
-                GemTopup, topup_id, with_for_update=True
+                GemTopup,
+                topup_id,
+                with_for_update=True,
             )
 
             if (
@@ -1103,7 +1357,9 @@ async def approve_topup(request: Request, topup_id: int):
                 return redirect("/topups")
 
             vault = await s.get(
-                GemVault, 1, with_for_update=True
+                GemVault,
+                1,
+                with_for_update=True,
             )
 
             if vault is None or vault.balance < topup.amount_gem:
@@ -1114,6 +1370,7 @@ async def approve_topup(request: Request, topup_id: int):
                 .where(User.telegram_id == topup.telegram_id)
                 .with_for_update()
             )
+
             user = user_result.scalar_one_or_none()
 
             if user is None:
@@ -1123,7 +1380,6 @@ async def approve_topup(request: Request, topup_id: int):
             user.gem_balance += topup.amount_gem
             topup.status = "approved"
 
-            # ثبت کاهش موجودی خزانه
             s.add(GemLedger(
                 telegram_id=None,
                 amount=-topup.amount_gem,
@@ -1133,7 +1389,6 @@ async def approve_topup(request: Request, topup_id: int):
                 reference_id=topup.id,
             ))
 
-            # ثبت افزایش موجودی کیف پول کاربر
             s.add(GemLedger(
                 telegram_id=topup.telegram_id,
                 amount=topup.amount_gem,
@@ -1155,7 +1410,9 @@ async def reject_topup(request: Request, topup_id: int):
     async with Session() as s:
         async with s.begin():
             topup = await s.get(
-                GemTopup, topup_id, with_for_update=True
+                GemTopup,
+                topup_id,
+                with_for_update=True,
             )
 
             if topup and topup.status == "pending":
@@ -1198,7 +1455,11 @@ async def orders_page(request: Request):
             <td>{safe(order.product_type)}</td>
             <td>{amount}</td>
             <td>{status_badge(order.status)}</td>
-            <td><a class="btn small" href="/orders/{order.id}">مشاهده و مدیریت</a></td>
+            <td>
+                <a class="btn small" href="/orders/{order.id}">
+                    مشاهده و مدیریت
+                </a>
+            </td>
         </tr>
         """
 
@@ -1208,12 +1469,17 @@ async def orders_page(request: Request):
     content = f"""
     <div class="panel">
         <h2>لیست سفارش‌ها</h2>
+
         <div class="table-wrap">
         <table>
             <thead>
                 <tr>
-                    <th>شماره</th><th>شناسه تلگرام</th><th>نوع محصول</th>
-                    <th>مبلغ پرداختی</th><th>وضعیت</th><th>جزئیات</th>
+                    <th>شماره</th>
+                    <th>شناسه تلگرام</th>
+                    <th>نوع محصول</th>
+                    <th>مبلغ پرداختی</th>
+                    <th>وضعیت</th>
+                    <th>جزئیات</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -1257,7 +1523,43 @@ async def order_detail(request: Request, order_id: int):
 
     for value, label in statuses:
         selected = "selected" if order.status == value else ""
-        options += f'<option value="{value}" {selected}>{label}</option>'
+        options += (
+            f'<option value="{value}" {selected}>{label}</option>'
+        )
+
+    # بخش نمایش فیش سفارش
+    if order.receipt_file_id:
+        receipt_html = f"""
+        <div class="panel">
+            <h2>🧾 فیش پرداخت مشتری</h2>
+
+            <p class="muted">
+                فیشی که مشتری هنگام ثبت سفارش ارسال کرده است.
+            </p>
+
+            <a class="btn" href="/receipts/order/{order.id}"
+               target="_blank" rel="noopener">
+                باز کردن فیش در صفحه جدید
+            </a>
+
+            <div class="receipt-box">
+                <iframe
+                    class="receipt-frame"
+                    src="/receipts/order/{order.id}"
+                    title="فیش پرداخت سفارش {order.id}">
+                </iframe>
+            </div>
+        </div>
+        """
+    else:
+        receipt_html = """
+        <div class="panel">
+            <h2>🧾 فیش پرداخت مشتری</h2>
+            <p class="muted">
+                برای این سفارش فیشی ثبت نشده است.
+            </p>
+        </div>
+        """
 
     content = f"""
     <div class="panel">
@@ -1285,10 +1587,12 @@ async def order_detail(request: Request, order_id: int):
         </form>
 
         <p class="muted">
-            نکته: با رد یا لغو سفارش VPN، جم پرداختی به کیف پول مشتری برمی‌گردد.
-            این بازپرداخت فقط یک بار انجام می‌شود.
+            با رد یا لغو سفارش VPN، جم پرداختی به کیف پول مشتری برمی‌گردد.
+            هر سفارش فقط یک بار بازپرداخت می‌شود.
         </p>
     </div>
+
+    {receipt_html}
     """
 
     return page_layout(content, "orders", f"سفارش #{order.id}")
@@ -1321,7 +1625,9 @@ async def update_order(
     async with Session() as s:
         async with s.begin():
             order = await s.get(
-                Order, order_id, with_for_update=True
+                Order,
+                order_id,
+                with_for_update=True,
             )
 
             if order is None:
@@ -1329,12 +1635,18 @@ async def update_order(
 
             old_status = order.status
 
-            # سفارش تکمیل‌شده را نمی‌توان از این مسیر رد یا لغو کرد.
-            if old_status == "completed" and status in ("rejected", "cancelled"):
+            # سفارش نهایی‌شده را نمی‌توان دوباره باز کرد.
+            if old_status in ("rejected", "cancelled"):
+                if status != old_status:
+                    return redirect(f"/orders/{order_id}")
+
+            # سفارش تکمیل‌شده را نمی‌توان رد یا لغو کرد.
+            if (
+                old_status == "completed"
+                and status in ("rejected", "cancelled")
+            ):
                 return redirect(f"/orders/{order_id}")
 
-            # بازپرداخت فقط هنگام اولین تغییر به rejected/cancelled
-            # و فقط برای سفارش VPN انجام می‌شود.
             is_first_refund_transition = (
                 old_status not in ("rejected", "cancelled")
                 and status in ("rejected", "cancelled")
@@ -1345,28 +1657,38 @@ async def update_order(
                 and order.product_type == "vpn"
                 and order.amount_gem > 0
             ):
-                user_result = await s.execute(
-                    select(User)
-                    .where(User.telegram_id == order.telegram_id)
-                    .with_for_update()
+                # بررسی سابقه بازپرداخت برای جلوگیری از تکرار.
+                existing_refund = await s.scalar(
+                    select(GemLedger.id)
+                    .where(
+                        GemLedger.transaction_type == "refund",
+                        GemLedger.reference_id == order.id,
+                    )
+                    .limit(1)
                 )
-                user = user_result.scalar_one_or_none()
 
-                if user is None:
-                    # اگر کاربر وجود نداشته باشد، سفارش را رد نمی‌کنیم
-                    # تا بازپرداخت بدون ثبت انجام نشود.
-                    return redirect(f"/orders/{order_id}")
+                if existing_refund is None:
+                    user_result = await s.execute(
+                        select(User)
+                        .where(User.telegram_id == order.telegram_id)
+                        .with_for_update()
+                    )
 
-                user.gem_balance += order.amount_gem
+                    user = user_result.scalar_one_or_none()
 
-                s.add(GemLedger(
-                    telegram_id=order.telegram_id,
-                    amount=order.amount_gem,
-                    transaction_type="refund",
-                    balance_after=user.gem_balance,
-                    description=f"بازگشت جم سفارش VPN شماره {order.id}",
-                    reference_id=order.id,
-                ))
+                    if user is None:
+                        return redirect(f"/orders/{order_id}")
+
+                    user.gem_balance += order.amount_gem
+
+                    s.add(GemLedger(
+                        telegram_id=order.telegram_id,
+                        amount=order.amount_gem,
+                        transaction_type="refund",
+                        balance_after=user.gem_balance,
+                        description=f"بازگشت جم سفارش VPN شماره {order.id}",
+                        reference_id=order.id,
+                    ))
 
             order.status = status
             order.description = description.strip()
@@ -1424,8 +1746,11 @@ async def users_page(request: Request, q: str = ""):
     content = f"""
     <div class="panel">
         <h2>جستجوی کاربران</h2>
+
         <form class="search" method="get" action="/users">
-            <input name="q" value="{safe(q)}" placeholder="شناسه تلگرام یا نام کاربری">
+            <input name="q" value="{safe(q)}"
+                   placeholder="شناسه تلگرام یا نام کاربری">
+
             <button class="btn" type="submit">جستجو</button>
             <a class="btn gray" href="/users">پاک کردن</a>
         </form>
@@ -1433,6 +1758,7 @@ async def users_page(request: Request, q: str = ""):
 
     <div class="panel">
         <h2>لیست کاربران</h2>
+
         <div class="table-wrap">
         <table>
             <thead>
@@ -1450,3 +1776,4 @@ async def users_page(request: Request, q: str = ""):
     """
 
     return page_layout(content, "users", "مدیریت کاربران")
+```
