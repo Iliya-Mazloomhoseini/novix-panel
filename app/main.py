@@ -162,14 +162,43 @@ def layout(title, content, request):
     if logged_in:
         sidebar = """
         <aside class="sidebar">
-            <div class="brand">NO-VIX <span>ADMIN</span></div>
-            <a href="/">داشبورد</a>
-            <a href="/products">مدیریت محصولات</a>
-            <a href="/vault">خزانه جم</a>
-            <a href="/topups">شارژهای جم</a>
-            <a href="/orders">سفارش‌ها</a>
-            <a href="/users">کاربران</a>
-            <a href="/logout" class="logout">خروج از پنل</a>
+            <div class="brand">
+                <div class="brand-logo">N</div>
+                <div>
+                    <div class="brand-name">NO-VIX</div>
+                    <div class="brand-sub">ADMIN CONTROL PANEL</div>
+                </div>
+            </div>
+
+            <div class="nav-title">مدیریت اصلی</div>
+            <a href="/" class="nav-link">
+                <span>▦</span> داشبورد
+            </a>
+            <a href="/products" class="nav-link">
+                <span>◈</span> مدیریت محصولات
+            </a>
+            <a href="/vault" class="nav-link">
+                <span>◆</span> خزانه جم
+            </a>
+            <a href="/topups" class="nav-link">
+                <span>◇</span> شارژهای جم
+            </a>
+            <a href="/orders" class="nav-link">
+                <span>▤</span> سفارش‌ها
+            </a>
+            <a href="/users" class="nav-link">
+                <span>♙</span> کاربران
+            </a>
+
+            <div class="sidebar-bottom">
+                <div class="admin-status">
+                    <span class="online-dot"></span>
+                    سیستم فعال است
+                </div>
+                <a href="/logout" class="nav-link logout">
+                    <span>↪</span> خروج از پنل
+                </a>
+            </div>
         </aside>
         """
     else:
@@ -182,169 +211,438 @@ def layout(title, content, request):
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>{e(title)} | No-vix Admin</title>
+
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+        <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+
         <style>
-            * {{ box-sizing: border-box; }}
+            :root {{
+                --bg: #0b0913;
+                --panel: #151121;
+                --panel2: #1b1629;
+                --border: #30243f;
+                --purple: #925cff;
+                --pink: #f45bb5;
+                --text: #f7f2ff;
+                --muted: #9c91b1;
+                --green: #39d6a0;
+                --red: #ff6685;
+            }}
+
+            * {{
+                box-sizing: border-box;
+            }}
+
             body {{
                 margin: 0;
-                background: #100d1c;
-                color: #f5f2ff;
+                min-height: 100vh;
+                background:
+                    radial-gradient(ellipse at 10% 0%, #27163b 0%, transparent 35%),
+                    radial-gradient(ellipse at 90% 100%, #24122e 0%, transparent 35%),
+                    var(--bg);
+                color: var(--text);
                 font-family: Vazirmatn, sans-serif;
             }}
-            a {{ color: inherit; text-decoration: none; }}
+
+            a {{
+                color: inherit;
+                text-decoration: none;
+            }}
+
+            button, input, select, textarea {{
+                font-family: inherit;
+            }}
+
             .sidebar {{
                 position: fixed;
                 right: 0;
                 top: 0;
                 bottom: 0;
-                width: 235px;
-                background: #191329;
-                border-left: 1px solid #302544;
+                width: 255px;
                 padding: 28px 18px;
+                background: rgba(18, 14, 29, .96);
+                border-left: 1px solid var(--border);
+                display: flex;
+                flex-direction: column;
+                z-index: 10;
+                backdrop-filter: blur(20px);
             }}
+
             .brand {{
-                font-size: 23px;
-                font-weight: 800;
-                color: #ff65b5;
-                margin: 0 10px 35px;
+                display: flex;
+                align-items: center;
+                gap: 13px;
+                padding: 5px 8px 30px;
+                border-bottom: 1px solid var(--border);
+                margin-bottom: 28px;
             }}
-            .brand span {{
-                display: block;
-                color: #a99bbf;
-                font-size: 11px;
-                letter-spacing: 4px;
-            }}
-            .sidebar a {{
-                display: block;
-                padding: 13px 15px;
-                margin: 5px 0;
-                border-radius: 12px;
-                color: #c9bfdc;
-                transition: .2s;
-            }}
-            .sidebar a:hover {{
-                background: #302342;
+
+            .brand-logo {{
+                width: 46px;
+                height: 46px;
+                display: grid;
+                place-items: center;
+                border-radius: 15px;
+                background: linear-gradient(135deg, var(--purple), var(--pink));
                 color: white;
+                font-size: 25px;
+                font-weight: 900;
+                box-shadow: 0 0 25px #a34dca55;
             }}
-            .sidebar .logout {{
-                margin-top: 35px;
-                color: #ff8caa;
+
+            .brand-name {{
+                font-size: 21px;
+                font-weight: 900;
+                letter-spacing: 1px;
+                background: linear-gradient(90deg, #b48aff, #ff75c7);
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent;
             }}
+
+            .brand-sub {{
+                font-size: 9px;
+                color: var(--muted);
+                letter-spacing: 1.5px;
+                margin-top: 2px;
+            }}
+
+            .nav-title {{
+                font-size: 11px;
+                color: #716583;
+                padding: 0 13px 12px;
+            }}
+
+            .nav-link {{
+                display: flex;
+                align-items: center;
+                gap: 13px;
+                padding: 13px 15px;
+                margin: 4px 0;
+                border-radius: 12px;
+                color: #bdb1d0;
+                font-size: 13px;
+                transition: .2s ease;
+                border: 1px solid transparent;
+            }}
+
+            .nav-link span {{
+                font-size: 19px;
+                width: 22px;
+                text-align: center;
+                color: #a88bce;
+            }}
+
+            .nav-link:hover {{
+                color: white;
+                background: linear-gradient(90deg, #925cff22, #f45bb511);
+                border-color: #925cff33;
+                transform: translateX(-3px);
+            }}
+
+            .sidebar-bottom {{
+                margin-top: auto;
+            }}
+
+            .admin-status {{
+                padding: 13px;
+                background: #1c1829;
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                color: #bdb1d0;
+                font-size: 11px;
+                margin-bottom: 12px;
+            }}
+
+            .online-dot {{
+                display: inline-block;
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: var(--green);
+                margin-left: 7px;
+                box-shadow: 0 0 10px var(--green);
+            }}
+
+            .logout {{
+                color: #ff829e;
+            }}
+
+            .logout span {{
+                color: #ff829e;
+            }}
+
             .main {{
-                margin-right: 235px;
-                padding: 30px;
-                max-width: 1500px;
+                margin-right: 255px;
+                padding: 35px;
+                max-width: 1650px;
             }}
-            h1 {{ font-size: 25px; margin: 0 0 25px; }}
-            h2 {{ font-size: 18px; margin: 0 0 18px; }}
-            .muted {{ color: #a99dbb; }}
+
+            h1 {{
+                font-size: 27px;
+                font-weight: 800;
+                margin: 0 0 27px;
+                letter-spacing: -.5px;
+            }}
+
+            h2 {{
+                font-size: 17px;
+                font-weight: 700;
+                margin: 0 0 20px;
+            }}
+
+            p {{
+                line-height: 1.9;
+            }}
+
+            .muted {{
+                color: var(--muted);
+                font-size: 13px;
+            }}
+
             .grid {{
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-                gap: 15px;
-                margin-bottom: 25px;
+                grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+                gap: 18px;
+                margin-bottom: 27px;
             }}
+
             .card {{
-                background: #1c172b;
-                border: 1px solid #342847;
-                border-radius: 17px;
-                padding: 20px;
-                margin-bottom: 18px;
+                position: relative;
+                background: linear-gradient(145deg, #1d172c, #151120);
+                border: 1px solid var(--border);
+                border-radius: 19px;
+                padding: 23px;
+                margin-bottom: 20px;
+                box-shadow: 0 12px 35px #00000020;
+                overflow: hidden;
             }}
+
+            .grid .card::after {{
+                content: "";
+                position: absolute;
+                width: 100px;
+                height: 100px;
+                left: -40px;
+                top: -40px;
+                background: #a45bff15;
+                filter: blur(25px);
+                border-radius: 50%;
+            }}
+
             .stat {{
-                font-size: 25px;
-                font-weight: 800;
-                color: #ff78bf;
-                margin-top: 10px;
+                font-size: 29px;
+                font-weight: 900;
+                margin-top: 12px;
+                background: linear-gradient(90deg, #b78aff, #ff7bc5);
+                -webkit-background-clip: text;
+                background-clip: text;
+                color: transparent;
             }}
+
             .btn {{
                 display: inline-block;
                 border: 0;
                 border-radius: 10px;
-                padding: 10px 16px;
-                background: #d946a0;
+                padding: 11px 17px;
+                background: linear-gradient(110deg, #925cff, #d94eae);
                 color: white;
-                font-family: inherit;
+                font-size: 12px;
+                font-weight: 700;
                 cursor: pointer;
-                font-size: 13px;
                 margin: 3px;
+                transition: .2s;
+                box-shadow: 0 5px 15px #925cff22;
             }}
-            .btn:hover {{ opacity: .85; }}
-            .btn.secondary {{ background: #403454; }}
-            .btn.danger {{ background: #a93655; }}
-            .btn.success {{ background: #197c65; }}
+
+            .btn:hover {{
+                transform: translateY(-2px);
+                box-shadow: 0 8px 20px #925cff44;
+                filter: brightness(1.1);
+            }}
+
+            .btn.secondary {{
+                background: #332744;
+                color: #e2d4f5;
+                box-shadow: none;
+            }}
+
+            .btn.danger {{
+                background: linear-gradient(110deg, #a93655, #e34f75);
+                box-shadow: none;
+            }}
+
+            .btn.success {{
+                background: linear-gradient(110deg, #168b70, #30c99a);
+                box-shadow: none;
+            }}
+
             input, select, textarea {{
                 width: 100%;
-                background: #100d1c;
+                background: #100d1b;
                 color: white;
-                border: 1px solid #443456;
-                border-radius: 10px;
-                padding: 12px;
-                margin: 7px 0 15px;
-                font-family: inherit;
+                border: 1px solid #3a2d4e;
+                border-radius: 11px;
+                padding: 13px 14px;
+                margin: 8px 0 18px;
                 outline: none;
+                font-size: 13px;
+                transition: .2s;
             }}
-            textarea {{ min-height: 120px; resize: vertical; }}
+
+            input:focus, select:focus, textarea:focus {{
+                border-color: var(--purple);
+                box-shadow: 0 0 0 3px #925cff20;
+            }}
+
+            input::placeholder, textarea::placeholder {{
+                color: #766b88;
+            }}
+
+            textarea {{
+                min-height: 130px;
+                resize: vertical;
+            }}
+
             label {{
                 display: block;
-                color: #c8bdd8;
-                font-size: 13px;
+                color: #c9bddb;
+                font-size: 12px;
+                font-weight: 600;
             }}
+
             table {{
                 width: 100%;
                 border-collapse: collapse;
                 min-width: 650px;
             }}
+
             th, td {{
-                padding: 13px 10px;
-                border-bottom: 1px solid #342847;
+                padding: 15px 12px;
+                border-bottom: 1px solid #30243f;
                 text-align: right;
-                font-size: 13px;
-            }}
-            th {{ color: #ff83c4; }}
-            .table-wrap {{ overflow-x: auto; }}
-            .tag {{
-                display: inline-block;
-                padding: 5px 9px;
-                border-radius: 8px;
-                background: #342847;
                 font-size: 12px;
             }}
-            .notice {{
-                padding: 13px;
-                background: #2b2039;
-                border: 1px solid #49345d;
-                border-radius: 12px;
-                margin-bottom: 15px;
-                color: #e8dafa;
+
+            th {{
+                color: #c18bff;
+                font-weight: 700;
+                background: #211a30;
             }}
+
+            tr:last-child td {{
+                border-bottom: 0;
+            }}
+
+            tbody tr:hover, table tr:not(:first-child):hover {{
+                background: #ffffff05;
+            }}
+
+            .table-wrap {{
+                overflow-x: auto;
+                border-radius: 12px;
+            }}
+
+            .tag {{
+                display: inline-block;
+                padding: 6px 11px;
+                border-radius: 8px;
+                background: #925cff20;
+                border: 1px solid #925cff35;
+                color: #d3b5ff;
+                font-size: 11px;
+            }}
+
+            .notice {{
+                padding: 15px 18px;
+                background: #925cff12;
+                border: 1px solid #925cff44;
+                border-radius: 12px;
+                margin-bottom: 18px;
+                color: #d9c8f2;
+                font-size: 13px;
+                line-height: 2;
+            }}
+
             .form-grid {{
                 display: grid;
                 grid-template-columns: repeat(2, minmax(0, 1fr));
-                gap: 12px;
+                gap: 14px;
             }}
-            @media(max-width: 800px) {{
+
+            form {{
+                margin: 0;
+            }}
+
+            @media(max-width: 850px) {{
                 .sidebar {{
-                    position: static;
+                    position: relative;
                     width: 100%;
-                    padding: 12px;
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 4px;
+                    height: auto;
+                    padding: 15px;
+                    display: block;
                 }}
+
                 .brand {{
-                    width: 100%;
-                    margin: 5px 10px;
+                    margin-bottom: 15px;
+                    padding-bottom: 15px;
                 }}
-                .sidebar a {{ padding: 9px; font-size: 12px; }}
-                .sidebar .logout {{ margin-top: 0; }}
-                .main {{ margin: 0; padding: 17px; }}
-                .form-grid {{ grid-template-columns: 1fr; }}
+
+                .nav-title {{
+                    display: none;
+                }}
+
+                .sidebar a {{
+                    display: inline-flex;
+                    padding: 9px 11px;
+                    margin: 3px;
+                    font-size: 11px;
+                }}
+
+                .sidebar-bottom {{
+                    margin-top: 12px;
+                }}
+
+                .admin-status {{
+                    display: inline-block;
+                }}
+
+                .main {{
+                    margin: 0;
+                    padding: 20px 14px;
+                }}
+
+                h1 {{
+                    font-size: 22px;
+                }}
+
+                .form-grid {{
+                    grid-template-columns: 1fr;
+                }}
+
+                .grid {{
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 10px;
+                }}
+
+                .card {{
+                    padding: 16px;
+                }}
+
+                .stat {{
+                    font-size: 23px;
+                }}
+            }}
+
+            @media(max-width: 420px) {{
+                .grid {{
+                    grid-template-columns: 1fr;
+                }}
             }}
         </style>
     </head>
+
     <body>
         {sidebar}
         <main class="main">
@@ -353,8 +651,6 @@ def layout(title, content, request):
     </body>
     </html>
     """
-
-
 def page(title, content, request):
     return HTMLResponse(layout(title, content, request))
 
