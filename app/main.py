@@ -1,9 +1,10 @@
 
 import os
-import asyncio
 import json
+import asyncio
 import urllib.request
 import urllib.error
+from urllib.parse import quote
 
 from html import escape
 from datetime import datetime, date, time, timezone
@@ -13,8 +14,12 @@ from contextlib import asynccontextmanager
 import jdatetime
 from cryptography.fernet import Fernet, InvalidToken
 
-from fastapi import FastAPI, Request, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, Request, Form, HTTPException
+from fastapi.responses import (
+    HTMLResponse,
+    RedirectResponse,
+    Response,
+)
 from starlette.middleware.sessions import SessionMiddleware
 
 from sqlalchemy import select, func, desc
@@ -23,9 +28,9 @@ from app.db import Session, init_db
 from app.models import User, GemTopup, Order, Product, GemVault, GemLedger
 
 
-# ==========================================
+# =========================================================
 # تنظیمات
-# ==========================================
+# =========================================================
 
 PANEL_USERNAME = os.getenv("PANEL_USERNAME", "admin")
 PANEL_PASSWORD = os.getenv("PANEL_PASSWORD", "")
@@ -37,88 +42,15 @@ ENCRYPTION_KEY = os.getenv("ENCRYPTION_KEY")
 TEHRAN = ZoneInfo("Asia/Tehran")
 
 if not PANEL_PASSWORD:
-    raise RuntimeError("PANEL_PASSWORD is not set")
+    raise RuntimeError("PANEL_PASSWORD تنظیم نشده است.")
 
 if not SESSION_SECRET:
-    raise RuntimeError("SESSION_SECRET is not set")
+    raise RuntimeError("SESSION_SECRET تنظیم نشده است.")
 
 
-# ==========================================
-# رمزگذاری کانفیگ
-# ==========================================
-
-def get_fernet():
-    if not ENCRYPTION_KEY:
-        raise RuntimeError("ENCRYPTION_KEY در تنظیمات هاست تنظیم نشده است.")
-
-    try:
-        return Fernet(ENCRYPTION_KEY.encode())
-    except Exception as exc:
-        raise RuntimeError("ENCRYPTION_KEY معتبر نیست.") from exc
-
-
-def encrypt_config(config: str) -> str:
-    return get_fernet().encrypt(config.encode("utf-8")).decode("utf-8")
-
-
-def decrypt_config(config: str) -> str:
-    return get_fernet().decrypt(config.encode("utf-8")).decode("utf-8")
-
-
-# ==========================================
-# ارسال پیام تلگرام
-# ==========================================
-
-def telegram_send_message_sync(chat_id: int, message: str):
-    if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN یا TELEGRAM_BOT_TOKEN تنظیم نشده است.")
-
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-
-    payload = json.dumps({
-        "chat_id": int(chat_id),
-        "text": message,
-    }).encode("utf-8")
-
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-
-    try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            result = json.loads(response.read().decode("utf-8"))
-
-        if not result.get("ok"):
-            raise RuntimeError(result.get("description", "ارسال پیام ناموفق بود."))
-
-        return result
-
-    except urllib.error.HTTPError as exc:
-        try:
-            detail = exc.read().decode("utf-8")
-        except Exception:
-            detail = str(exc)
-
-        raise RuntimeError(f"خطای تلگرام: {detail}") from exc
-
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"ارتباط با تلگرام برقرار نشد: {exc}") from exc
-
-
-async def telegram_send_message(chat_id: int, message: str):
-    return await asyncio.to_thread(
-        telegram_send_message_sync,
-        chat_id,
-        message,
-    )
-
-
-# ==========================================
-# تاریخ و ابزارهای عمومی
-# ==========================================
+# =========================================================
+# ابزارهای عمومی
+# =========================================================
 
 def safe(value):
     if value is None:
@@ -133,32 +65,6 @@ def money(value):
         return "0"
 
 
-def persian_datetime(value):
-    if value is None:
-        return "—"
-
-    try:
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-
-        local_value = value.astimezone(TEHRAN)
-        jalali_value = jdatetime.datetime.fromgregorian(datetime=local_value)
-
-        return jalali_value.strftime("%Y/%m/%d - %H:%M")
-    except Exception:
-        return "—"
-
-
-def parse_service_date(value: str):
-    if not value:
-        return None
-
-    parsed = date.fromisoformat(value)
-    local_dt = datetime.combine(parsed, time.min).replace(tzinfo=TEHRAN)
-
-    return local_dt.astimezone(timezone.utc)
-
-
 def redirect(path="/"):
     return RedirectResponse(path, status_code=303)
 
@@ -171,6 +77,38 @@ def login_required(request: Request):
     if not is_logged_in(request):
         return redirect("/login")
     return None
+
+
+def persian_datetime(value):
+    if value is None:
+        return "—"
+
+    try:
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+
+        local_value = value.astimezone(TEHRAN)
+        jalali_value = jdatetime.datetime.fromgregorian(
+            datetime=local_value
+        )
+
+        return jalali_value.strftime("%Y/%m/%d - %H:%M")
+    except Exception:
+        return "—"
+
+
+def parse_service_date(value: str):
+    if not value:
+        return None
+
+    parsed = date.fromisoformat(value)
+
+    local_dt = datetime.combine(
+        parsed,
+        time.min,
+    ).replace(tzinfo=TEHRAN)
+
+    return local_dt.astimezone(timezone.utc)
 
 
 def status_badge(status):
@@ -192,9 +130,174 @@ def status_badge(status):
     )
 
 
-# ==========================================
+# =========================================================
+# رمزگذاری کانفیگ
+# =========================================================
+
+def get_fernet():
+    if not ENCRYPTION_KEY:
+        raise RuntimeError(
+            "ENCRYPTION_KEY در تنظیمات هاست تنظیم نشده است."
+        )
+
+    try:
+        return Fernet(ENCRYPTION_KEY.encode())
+    except Exception as exc:
+        raise RuntimeError(
+            "ENCRYPTION_KEY معتبر نیست."
+        ) from exc
+
+
+def encrypt_config(config: str) -> str:
+    return get_fernet().encrypt(
+        config.encode("utf-8")
+    ).decode("utf-8")
+
+
+def decrypt_config(config: str) -> str:
+    return get_fernet().decrypt(
+        config.encode("utf-8")
+    ).decode("utf-8")
+
+
+# =========================================================
+# ارتباط با Telegram Bot API
+# =========================================================
+
+def telegram_api_request_sync(method, payload):
+    if not BOT_TOKEN:
+        raise RuntimeError(
+            "BOT_TOKEN یا TELEGRAM_BOT_TOKEN در هاست تنظیم نشده است."
+        )
+
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/{method}"
+
+    data = json.dumps(payload).encode("utf-8")
+
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=25) as response:
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+        if not result.get("ok"):
+            raise RuntimeError(
+                result.get("description", "خطای ناشناخته تلگرام")
+            )
+
+        return result
+
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read().decode("utf-8")
+        except Exception:
+            detail = str(exc)
+
+        raise RuntimeError(
+            f"خطای تلگرام: {detail}"
+        ) from exc
+
+    except urllib.error.URLError as exc:
+        raise RuntimeError(
+            f"ارتباط با تلگرام برقرار نشد: {exc}"
+        ) from exc
+
+
+def telegram_send_message_sync(chat_id: int, message: str):
+    return telegram_api_request_sync(
+        "sendMessage",
+        {
+            "chat_id": int(chat_id),
+            "text": message,
+        },
+    )
+
+
+async def telegram_send_message(chat_id: int, message: str):
+    return await asyncio.to_thread(
+        telegram_send_message_sync,
+        chat_id,
+        message,
+    )
+
+
+# =========================================================
+# دریافت فیش از تلگرام
+# =========================================================
+
+def telegram_download_file_sync(file_id: str):
+    """
+    فایل فیش را با file_id از تلگرام دریافت می‌کند.
+    توکن ربات فقط در سمت سرور استفاده می‌شود.
+    """
+
+    if not BOT_TOKEN:
+        raise RuntimeError(
+            "توکن ربات در تنظیمات هاست وجود ندارد."
+        )
+
+    result = telegram_api_request_sync(
+        "getFile",
+        {"file_id": file_id},
+    )
+
+    file_path = result.get("result", {}).get("file_path")
+
+    if not file_path:
+        raise RuntimeError(
+            "تلگرام مسیر فایل فیش را برنگرداند."
+        )
+
+    # دریافت فایل از سرور تلگرام
+    file_url = (
+        f"https://api.telegram.org/file/bot{BOT_TOKEN}/"
+        f"{file_path}"
+    )
+
+    req = urllib.request.Request(
+        file_url,
+        headers={"User-Agent": "No-vix-Admin"},
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=40) as response:
+            content = response.read()
+            content_type = response.headers.get(
+                "Content-Type",
+                "application/octet-stream",
+            )
+
+    except Exception as exc:
+        raise RuntimeError(
+            f"دانلود فیش از تلگرام ناموفق بود: {exc}"
+        ) from exc
+
+    # محدودیت حفاظتی برای جلوگیری از دریافت فایل بسیار بزرگ
+    if len(content) > 20 * 1024 * 1024:
+        raise RuntimeError(
+            "حجم فیش بیشتر از حد مجاز است."
+        )
+
+    return content, content_type, file_path
+
+
+async def telegram_download_file(file_id: str):
+    return await asyncio.to_thread(
+        telegram_download_file_sync,
+        file_id,
+    )
+
+
+# =========================================================
 # قالب اصلی پنل
-# ==========================================
+# =========================================================
 
 def page_layout(content, active="dashboard", title="پنل مدیریت"):
     nav_items = [
@@ -210,6 +313,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 
     for url, key, label, icon in nav_items:
         selected = "active" if active == key else ""
+
         nav += f"""
         <a class="nav-link {selected}" href="{url}">
             <span>{icon}</span><span>{label}</span>
@@ -223,6 +327,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{safe(title)} | No-vix</title>
+
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
 
@@ -358,6 +463,11 @@ tr:last-child td {{border-bottom:0}}
 .btn.gray {{background:#343951}}
 .btn.yellow {{background:#a16207}}
 
+.btn:disabled {{
+    opacity:.4;
+    cursor:not-allowed;
+}}
+
 .actions,.form-actions {{display:flex;gap:7px;flex-wrap:wrap}}
 
 input,select,textarea {{
@@ -387,17 +497,40 @@ label {{color:#c5c8dc;font-size:13px}}
 .empty {{text-align:center;padding:35px;color:var(--muted)}}
 .search {{display:flex;gap:10px;align-items:center}}
 .search input {{margin:0}}
-.mobile-menu {{display:none}}
+
 .notice {{
     padding:13px 15px;border-radius:12px;margin-bottom:15px;
     background:rgba(34,197,94,.12);color:#86efac;
     border:1px solid rgba(34,197,94,.2);
+    overflow-wrap:anywhere;
 }}
 .notice.error {{
     background:rgba(239,68,68,.12);color:#fca5a5;
     border-color:rgba(239,68,68,.2);
 }}
-.code-input {{direction:ltr;text-align:left;font-family:monospace;min-height:150px}}
+
+.code-input {{
+    direction:ltr;text-align:left;
+    font-family:monospace;min-height:150px;
+}}
+
+.receipt-frame {{
+    width:100%;
+    height:650px;
+    border:1px solid var(--border);
+    border-radius:12px;
+    background:#fff;
+}}
+
+.receipt-image {{
+    max-width:100%;
+    max-height:700px;
+    display:block;
+    margin:15px auto;
+    border-radius:12px;
+}}
+
+.mobile-menu {{display:none}}
 
 @media(max-width:1000px) {{
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -413,6 +546,7 @@ label {{color:#c5c8dc;font-size:13px}}
     .form-grid {{grid-template-columns:1fr;gap:0}}
     .topbar h1 {{font-size:19px}}
     .mobile-menu {{display:inline-flex}}
+    .receipt-frame {{height:500px}}
 }}
 
 .mobile-nav {{
@@ -424,14 +558,19 @@ label {{color:#c5c8dc;font-size:13px}}
 .mobile-nav a {{display:block;padding:10px;color:var(--muted)}}
 </style>
 </head>
+
 <body>
 <div class="app">
+
 <aside class="sidebar">
     <div class="brand">
-        <div class="brand-icon">N</div><span>No-vix</span>
+        <div class="brand-icon">N</div>
+        <span>No-vix</span>
     </div>
+
     <div class="nav-title">مدیریت فروشگاه</div>
     {nav}
+
     <div style="position:absolute;bottom:22px;right:16px;left:16px">
         <a class="nav-link" href="/logout">🚪 خروج از پنل</a>
         <div class="muted" style="padding:10px">No-vix Admin Panel</div>
@@ -444,12 +583,18 @@ label {{color:#c5c8dc;font-size:13px}}
             <h1>{safe(title)}</h1>
             <div class="muted">مدیریت فروشگاه نوویکس</div>
         </div>
+
         <button class="btn mobile-menu"
             onclick="document.getElementById('mobileNav').classList.toggle('open')">
             ☰ منو
         </button>
     </div>
-    <div class="mobile-nav" id="mobileNav">{nav}<a href="/logout">🚪 خروج</a></div>
+
+    <div class="mobile-nav" id="mobileNav">
+        {nav}
+        <a href="/logout">🚪 خروج</a>
+    </div>
+
     {content}
 </main>
 </div>
@@ -458,9 +603,9 @@ label {{color:#c5c8dc;font-size:13px}}
 """)
 
 
-# ==========================================
-# راه‌اندازی
-# ==========================================
+# =========================================================
+# راه‌اندازی دیتابیس
+# =========================================================
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -471,7 +616,11 @@ async def lifespan(app: FastAPI):
             vault = await s.get(GemVault, 1)
 
             if vault is None:
-                vault = GemVault(id=1, balance=100000)
+                vault = GemVault(
+                    id=1,
+                    balance=100000,
+                )
+
                 s.add(vault)
                 await s.flush()
 
@@ -485,7 +634,10 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="No-vix Admin Panel", lifespan=lifespan)
+app = FastAPI(
+    title="No-vix Admin Panel",
+    lifespan=lifespan,
+)
 
 app.add_middleware(
     SessionMiddleware,
@@ -495,15 +647,17 @@ app.add_middleware(
 )
 
 
-# ==========================================
+# =========================================================
 # ورود و خروج
-# ==========================================
+# =========================================================
 
 def login_html(error=""):
     error_html = ""
 
     if error:
-        error_html = f'<div class="error">{safe(error)}</div>'
+        error_html = (
+            f'<div class="error">{safe(error)}</div>'
+        )
 
     return HTMLResponse(f"""
 <!DOCTYPE html>
@@ -564,12 +718,17 @@ async def login(
     username: str = Form(...),
     password: str = Form(...),
 ):
-    if username == PANEL_USERNAME and password == PANEL_PASSWORD:
+    if (
+        username == PANEL_USERNAME
+        and password == PANEL_PASSWORD
+    ):
         request.session.clear()
         request.session["logged_in"] = True
         return redirect("/")
 
-    return login_html("نام کاربری یا رمز عبور اشتباه است.")
+    return login_html(
+        "نام کاربری یا رمز عبور اشتباه است."
+    )
 
 
 @app.get("/logout")
@@ -578,9 +737,9 @@ async def logout(request: Request):
     return redirect("/login")
 
 
-# ==========================================
+# =========================================================
 # داشبورد
-# ==========================================
+# =========================================================
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request):
@@ -589,20 +748,25 @@ async def dashboard(request: Request):
         return check
 
     async with Session() as s:
-        users_count = await s.scalar(select(func.count()).select_from(User))
+        users_count = await s.scalar(
+            select(func.count()).select_from(User)
+        )
 
         pending_topups = await s.scalar(
-            select(func.count()).select_from(GemTopup)
+            select(func.count())
+            .select_from(GemTopup)
             .where(GemTopup.status == "pending")
         )
 
         pending_orders = await s.scalar(
-            select(func.count()).select_from(Order)
+            select(func.count())
+            .select_from(Order)
             .where(Order.status == "pending")
         )
 
         active_products = await s.scalar(
-            select(func.count()).select_from(Product)
+            select(func.count())
+            .select_from(Product)
             .where(Product.is_active.is_(True))
         )
 
@@ -610,7 +774,9 @@ async def dashboard(request: Request):
 
         recent_orders = (
             await s.execute(
-                select(Order).order_by(desc(Order.created_at)).limit(8)
+                select(Order)
+                .order_by(desc(Order.created_at))
+                .limit(8)
             )
         ).scalars().all()
 
@@ -624,57 +790,98 @@ async def dashboard(request: Request):
             <td>{safe(order.product_type)}</td>
             <td>{money(order.amount_gem)} جم</td>
             <td>{status_badge(order.status)}</td>
-            <td><a class="btn small" href="/orders/{order.id}">جزئیات</a></td>
+            <td>
+                <a class="btn small" href="/orders/{order.id}">
+                    جزئیات
+                </a>
+            </td>
         </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="6" class="empty">هنوز سفارشی ثبت نشده است.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="6" class="empty">
+                هنوز سفارشی ثبت نشده است.
+            </td>
+        </tr>
+        """
 
     content = f"""
     <div class="stats">
-        <div class="stat"><div class="stat-icon">👥</div>
+        <div class="stat">
+            <div class="stat-icon">👥</div>
             <div class="stat-value">{money(users_count or 0)}</div>
-            <div class="stat-label">کل کاربران</div></div>
-        <div class="stat"><div class="stat-icon">💰</div>
+            <div class="stat-label">کل کاربران</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-icon">💰</div>
             <div class="stat-value">{money(pending_topups or 0)}</div>
-            <div class="stat-label">شارژهای در انتظار</div></div>
-        <div class="stat"><div class="stat-icon">🧾</div>
+            <div class="stat-label">شارژهای در انتظار</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-icon">🧾</div>
             <div class="stat-value">{money(pending_orders or 0)}</div>
-            <div class="stat-label">سفارش‌های در انتظار</div></div>
-        <div class="stat"><div class="stat-icon">💎</div>
-            <div class="stat-value">{money(vault.balance if vault else 0)}</div>
-            <div class="stat-label">موجودی خزانه جم</div></div>
+            <div class="stat-label">سفارش‌های در انتظار</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-icon">💎</div>
+            <div class="stat-value">
+                {money(vault.balance if vault else 0)}
+            </div>
+            <div class="stat-label">موجودی خزانه جم</div>
+        </div>
     </div>
 
     <div class="panel">
         <h2>وضعیت فروشگاه</h2>
         <div class="stats">
-            <div class="stat"><div class="stat-icon">📦</div>
+            <div class="stat">
+                <div class="stat-icon">📦</div>
                 <div class="stat-value">{money(active_products or 0)}</div>
-                <div class="stat-label">محصول فعال</div></div>
-            <div class="stat"><div class="stat-icon">⚙️</div>
+                <div class="stat-label">محصول فعال</div>
+            </div>
+            <div class="stat">
+                <div class="stat-icon">⚙️</div>
                 <div class="stat-value">فعال</div>
-                <div class="stat-label">وضعیت پنل</div></div>
+                <div class="stat-label">وضعیت پنل</div>
+            </div>
         </div>
     </div>
 
     <div class="panel">
         <h2>آخرین سفارش‌ها</h2>
-        <div class="table-wrap"><table>
-        <thead><tr><th>شماره</th><th>شناسه تلگرام</th><th>نوع محصول</th>
-        <th>مبلغ جم</th><th>وضعیت</th><th>جزئیات</th></tr></thead>
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شماره</th>
+            <th>شناسه تلگرام</th>
+            <th>نوع محصول</th>
+            <th>مبلغ جم</th>
+            <th>وضعیت</th>
+            <th>جزئیات</th>
+        </tr>
+        </thead>
         <tbody>{rows}</tbody>
-        </table></div>
+        </table>
+        </div>
     </div>
     """
 
-    return page_layout(content, "dashboard", "داشبورد")
+    return page_layout(
+        content,
+        "dashboard",
+        "داشبورد",
+    )
 
 
-# ==========================================
+# =========================================================
 # محصولات
-# ==========================================
+# =========================================================
 
 @app.get("/products", response_class=HTMLResponse)
 async def products_page(request: Request):
@@ -684,67 +891,130 @@ async def products_page(request: Request):
 
     async with Session() as s:
         products = (
-            await s.execute(select(Product).order_by(desc(Product.id)))
+            await s.execute(
+                select(Product).order_by(desc(Product.id))
+            )
         ).scalars().all()
 
     rows = ""
 
     for p in products:
         active_text = "فعال" if p.is_active else "غیرفعال"
-        toggle_text = "غیرفعال کردن" if p.is_active else "فعال کردن"
+        toggle_text = (
+            "غیرفعال کردن"
+            if p.is_active
+            else "فعال کردن"
+        )
 
         rows += f"""
         <tr>
-            <td>#{p.id}</td><td>{safe(p.name)}</td>
+            <td>#{p.id}</td>
+            <td>{safe(p.name)}</td>
             <td>{safe(p.product_type)}</td>
             <td>{money(p.price_gem)} جم</td>
-            <td>{money(p.price_toman)} تومان</td><td>{active_text}</td>
-            <td><div class="actions">
-                <a class="btn small" href="/products/{p.id}/edit">✏️ ویرایش</a>
-                <form method="post" action="/products/{p.id}/toggle">
-                    <button class="btn small yellow">{toggle_text}</button>
-                </form>
-                <form method="post" action="/products/{p.id}/delete"
-                    onsubmit="return confirm('محصول حذف شود؟')">
-                    <button class="btn small red">حذف</button>
-                </form>
-            </div></td>
+            <td>{money(p.price_toman)} تومان</td>
+            <td>{active_text}</td>
+            <td>
+                <div class="actions">
+                    <a class="btn small"
+                        href="/products/{p.id}/edit">
+                        ✏️ ویرایش
+                    </a>
+
+                    <form method="post"
+                        action="/products/{p.id}/toggle">
+                        <button class="btn small yellow">
+                            {toggle_text}
+                        </button>
+                    </form>
+
+                    <form method="post"
+                        action="/products/{p.id}/delete"
+                        onsubmit="return confirm('محصول حذف شود؟')">
+                        <button class="btn small red">
+                            حذف
+                        </button>
+                    </form>
+                </div>
+            </td>
         </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="7" class="empty">هنوز محصولی ثبت نشده است.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="7" class="empty">
+                هنوز محصولی ثبت نشده است.
+            </td>
+        </tr>
+        """
 
     content = f"""
     <div class="panel">
         <h2>افزودن محصول جدید</h2>
+
         <form method="post" action="/products/add">
             <div class="form-grid">
-                <div><label>نام محصول</label>
-                    <input name="name" required placeholder="مثلاً VPN یک ماهه"></div>
-                <div><label>نوع محصول</label>
+                <div>
+                    <label>نام محصول</label>
+                    <input name="name" required
+                        placeholder="مثلاً VPN یک ماهه">
+                </div>
+
+                <div>
+                    <label>نوع محصول</label>
                     <select name="product_type" required>
                         <option value="vpn">VPN</option>
                         <option value="premium">Telegram Premium</option>
-                    </select></div>
-                <div><label>قیمت به جم</label>
-                    <input name="price_gem" type="number" min="0" value="0"></div>
-                <div><label>قیمت به تومان</label>
-                    <input name="price_toman" type="number" min="0" value="0"></div>
+                    </select>
+                </div>
+
+                <div>
+                    <label>قیمت به جم</label>
+                    <input name="price_gem" type="number"
+                        min="0" value="0">
+                </div>
+
+                <div>
+                    <label>قیمت به تومان</label>
+                    <input name="price_toman" type="number"
+                        min="0" value="0">
+                </div>
             </div>
+
             <label>توضیحات محصول</label>
             <textarea name="description" rows="3"></textarea>
+
             <button class="btn">➕ افزودن محصول</button>
         </form>
     </div>
-    <div class="panel"><h2>لیست محصولات</h2>
-    <div class="table-wrap"><table>
-    <thead><tr><th>شناسه</th><th>نام</th><th>نوع</th><th>قیمت جم</th>
-    <th>قیمت تومان</th><th>وضعیت</th><th>عملیات</th></tr></thead>
-    <tbody>{rows}</tbody></table></div></div>
+
+    <div class="panel">
+        <h2>لیست محصولات</h2>
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شناسه</th>
+            <th>نام</th>
+            <th>نوع</th>
+            <th>قیمت جم</th>
+            <th>قیمت تومان</th>
+            <th>وضعیت</th>
+            <th>عملیات</th>
+        </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+        </table>
+        </div>
+    </div>
     """
 
-    return page_layout(content, "products", "مدیریت محصولات")
+    return page_layout(
+        content,
+        "products",
+        "مدیریت محصولات",
+    )
 
 
 @app.post("/products/add")
@@ -760,7 +1030,11 @@ async def add_product(
     if check:
         return check
 
-    if product_type not in ("vpn", "premium") or price_gem < 0 or price_toman < 0:
+    if (
+        product_type not in ("vpn", "premium")
+        or price_gem < 0
+        or price_toman < 0
+    ):
         return redirect("/products")
 
     async with Session() as s:
@@ -778,7 +1052,10 @@ async def add_product(
 
 
 @app.get("/products/{product_id}/edit", response_class=HTMLResponse)
-async def edit_product_page(request: Request, product_id: int):
+async def edit_product_page(
+    request: Request,
+    product_id: int,
+):
     check = login_required(request)
     if check:
         return check
@@ -790,31 +1067,58 @@ async def edit_product_page(request: Request, product_id: int):
         return redirect("/products")
 
     content = f"""
-    <div class="panel"><h2>ویرایش محصول #{product.id}</h2>
-    <form method="post" action="/products/{product.id}/edit">
-        <label>نام محصول</label>
-        <input name="name" value="{safe(product.name)}" required>
-        <label>نوع محصول</label>
-        <select name="product_type">
-            <option value="vpn" {"selected" if product.product_type == "vpn" else ""}>VPN</option>
-            <option value="premium" {"selected" if product.product_type == "premium" else ""}>Telegram Premium</option>
-        </select>
-        <div class="form-grid">
-            <div><label>قیمت جم</label>
-                <input name="price_gem" type="number" min="0" value="{product.price_gem}"></div>
-            <div><label>قیمت تومان</label>
-                <input name="price_toman" type="number" min="0" value="{product.price_toman}"></div>
-        </div>
-        <label>توضیحات</label>
-        <textarea name="description" rows="4">{safe(product.description)}</textarea>
-        <div class="form-actions">
-            <button class="btn">💾 ذخیره تغییرات</button>
-            <a class="btn gray" href="/products">بازگشت</a>
-        </div>
-    </form></div>
+    <div class="panel">
+        <h2>ویرایش محصول #{product.id}</h2>
+
+        <form method="post"
+            action="/products/{product.id}/edit">
+
+            <label>نام محصول</label>
+            <input name="name"
+                value="{safe(product.name)}" required>
+
+            <label>نوع محصول</label>
+            <select name="product_type">
+                <option value="vpn"
+                    {"selected" if product.product_type == "vpn" else ""}>
+                    VPN
+                </option>
+                <option value="premium"
+                    {"selected" if product.product_type == "premium" else ""}>
+                    Telegram Premium
+                </option>
+            </select>
+
+            <div class="form-grid">
+                <div>
+                    <label>قیمت جم</label>
+                    <input name="price_gem" type="number"
+                        min="0" value="{product.price_gem}">
+                </div>
+
+                <div>
+                    <label>قیمت تومان</label>
+                    <input name="price_toman" type="number"
+                        min="0" value="{product.price_toman}">
+                </div>
+            </div>
+
+            <label>توضیحات</label>
+            <textarea name="description" rows="4">{safe(product.description)}</textarea>
+
+            <div class="form-actions">
+                <button class="btn">💾 ذخیره تغییرات</button>
+                <a class="btn gray" href="/products">بازگشت</a>
+            </div>
+        </form>
+    </div>
     """
 
-    return page_layout(content, "products", "ویرایش محصول")
+    return page_layout(
+        content,
+        "products",
+        "ویرایش محصول",
+    )
 
 
 @app.post("/products/{product_id}/edit")
@@ -831,12 +1135,17 @@ async def edit_product(
     if check:
         return check
 
-    if product_type not in ("vpn", "premium") or price_gem < 0 or price_toman < 0:
+    if (
+        product_type not in ("vpn", "premium")
+        or price_gem < 0
+        or price_toman < 0
+    ):
         return redirect("/products")
 
     async with Session() as s:
         async with s.begin():
             product = await s.get(Product, product_id)
+
             if product:
                 product.name = name.strip()
                 product.product_type = product_type
@@ -848,7 +1157,10 @@ async def edit_product(
 
 
 @app.post("/products/{product_id}/toggle")
-async def toggle_product(request: Request, product_id: int):
+async def toggle_product(
+    request: Request,
+    product_id: int,
+):
     check = login_required(request)
     if check:
         return check
@@ -856,6 +1168,7 @@ async def toggle_product(request: Request, product_id: int):
     async with Session() as s:
         async with s.begin():
             product = await s.get(Product, product_id)
+
             if product:
                 product.is_active = not product.is_active
 
@@ -863,7 +1176,10 @@ async def toggle_product(request: Request, product_id: int):
 
 
 @app.post("/products/{product_id}/delete")
-async def delete_product(request: Request, product_id: int):
+async def delete_product(
+    request: Request,
+    product_id: int,
+):
     check = login_required(request)
     if check:
         return check
@@ -871,15 +1187,16 @@ async def delete_product(request: Request, product_id: int):
     async with Session() as s:
         async with s.begin():
             product = await s.get(Product, product_id)
+
             if product:
                 await s.delete(product)
 
     return redirect("/products")
 
 
-# ==========================================
+# =========================================================
 # خزانه جم
-# ==========================================
+# =========================================================
 
 @app.get("/vault", response_class=HTMLResponse)
 async def vault_page(request: Request):
@@ -889,50 +1206,96 @@ async def vault_page(request: Request):
 
     async with Session() as s:
         vault = await s.get(GemVault, 1)
+
         ledger_rows = (
             await s.execute(
-                select(GemLedger).order_by(desc(GemLedger.created_at)).limit(50)
+                select(GemLedger)
+                .order_by(desc(GemLedger.created_at))
+                .limit(50)
             )
         ).scalars().all()
 
     rows = ""
 
     for item in ledger_rows:
-        amount_text = f"{'+' if item.amount > 0 else ''}{money(item.amount)}"
+        amount_text = (
+            f"{'+' if item.amount > 0 else ''}"
+            f"{money(item.amount)}"
+        )
 
         rows += f"""
-        <tr><td>#{item.id}</td><td>{safe(item.transaction_type)}</td>
-        <td>{amount_text} جم</td><td>{money(item.balance_after)} جم</td>
-        <td>{safe(item.description)}</td><td>{safe(persian_datetime(item.created_at))}</td></tr>
+        <tr>
+            <td>#{item.id}</td>
+            <td>{safe(item.transaction_type)}</td>
+            <td>{amount_text} جم</td>
+            <td>{money(item.balance_after)} جم</td>
+            <td>{safe(item.description)}</td>
+            <td>{safe(persian_datetime(item.created_at))}</td>
+        </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="6" class="empty">هنوز تراکنشی ثبت نشده است.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="6" class="empty">
+                هنوز تراکنشی ثبت نشده است.
+            </td>
+        </tr>
+        """
 
     content = f"""
-    <div class="stats"><div class="stat">
-        <div class="stat-icon">💎</div>
-        <div class="stat-value">{money(vault.balance if vault else 0)}</div>
-        <div class="stat-label">موجودی فعلی خزانه جم</div>
-    </div></div>
-    <div class="panel"><h2>افزودن موجودی به خزانه</h2>
-        <p class="muted">ثبت موجودی اولیه یا افزایش دستی خزانه</p>
+    <div class="stats">
+        <div class="stat">
+            <div class="stat-icon">💎</div>
+            <div class="stat-value">
+                {money(vault.balance if vault else 0)}
+            </div>
+            <div class="stat-label">موجودی فعلی خزانه جم</div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>افزودن موجودی به خزانه</h2>
+        <p class="muted">
+            ثبت موجودی اولیه یا افزایش دستی خزانه
+        </p>
+
         <form method="post" action="/vault/add">
             <label>مقدار جم</label>
             <input name="amount" type="number" min="1" required>
+
             <label>توضیحات</label>
             <input name="description">
+
             <button class="btn">➕ افزایش موجودی خزانه</button>
         </form>
     </div>
-    <div class="panel"><h2>تاریخچه تراکنش‌های خزانه</h2>
-    <div class="table-wrap"><table>
-    <thead><tr><th>شناسه</th><th>نوع تراکنش</th><th>مقدار</th>
-    <th>موجودی پس از تراکنش</th><th>توضیحات</th><th>تاریخ</th></tr></thead>
-    <tbody>{rows}</tbody></table></div></div>
+
+    <div class="panel">
+        <h2>تاریخچه تراکنش‌های خزانه</h2>
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شناسه</th>
+            <th>نوع تراکنش</th>
+            <th>مقدار</th>
+            <th>موجودی پس از تراکنش</th>
+            <th>توضیحات</th>
+            <th>تاریخ</th>
+        </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+        </table>
+        </div>
+    </div>
     """
 
-    return page_layout(content, "vault", "خزانه جم")
+    return page_layout(
+        content,
+        "vault",
+        "خزانه جم",
+    )
 
 
 @app.post("/vault/add")
@@ -950,10 +1313,17 @@ async def add_vault_balance(
 
     async with Session() as s:
         async with s.begin():
-            vault = await s.get(GemVault, 1, with_for_update=True)
+            vault = await s.get(
+                GemVault,
+                1,
+                with_for_update=True,
+            )
 
             if vault is None:
-                vault = GemVault(id=1, balance=0)
+                vault = GemVault(
+                    id=1,
+                    balance=0,
+                )
                 s.add(vault)
                 await s.flush()
 
@@ -963,15 +1333,18 @@ async def add_vault_balance(
                 amount=amount,
                 transaction_type="admin_add",
                 balance_after=vault.balance,
-                description=description.strip() or "افزایش دستی خزانه",
+                description=(
+                    description.strip()
+                    or "افزایش دستی خزانه"
+                ),
             ))
 
     return redirect("/vault")
 
 
-# ==========================================
+# =========================================================
 # شارژهای جم
-# ==========================================
+# =========================================================
 
 @app.get("/topups", response_class=HTMLResponse)
 async def topups_page(request: Request):
@@ -982,7 +1355,9 @@ async def topups_page(request: Request):
     async with Session() as s:
         topups = (
             await s.execute(
-                select(GemTopup).order_by(desc(GemTopup.created_at)).limit(200)
+                select(GemTopup)
+                .order_by(desc(GemTopup.created_at))
+                .limit(200)
             )
         ).scalars().all()
 
@@ -994,11 +1369,14 @@ async def topups_page(request: Request):
         if t.status == "pending":
             actions = f"""
             <div class="actions">
-                <form method="post" action="/topups/{t.id}/approve"
+                <form method="post"
+                    action="/topups/{t.id}/approve"
                     onsubmit="return confirm('شارژ تأیید شود؟')">
                     <button class="btn small green">تأیید</button>
                 </form>
-                <form method="post" action="/topups/{t.id}/reject"
+
+                <form method="post"
+                    action="/topups/{t.id}/reject"
                     onsubmit="return confirm('شارژ رد شود؟')">
                     <button class="btn small red">رد</button>
                 </form>
@@ -1008,42 +1386,93 @@ async def topups_page(request: Request):
         receipt = "ثبت شده" if t.receipt_file_id else "ندارد"
 
         rows += f"""
-        <tr><td>#{t.id}</td><td>{safe(t.telegram_id)}</td>
-        <td>{money(t.amount_gem)} جم</td><td>{money(t.amount_toman)} تومان</td>
-        <td>{receipt}</td><td>{status_badge(t.status)}</td><td>{actions}</td></tr>
+        <tr>
+            <td>#{t.id}</td>
+            <td>{safe(t.telegram_id)}</td>
+            <td>{money(t.amount_gem)} جم</td>
+            <td>{money(t.amount_toman)} تومان</td>
+            <td>{receipt}</td>
+            <td>{status_badge(t.status)}</td>
+            <td>{actions}</td>
+        </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="7" class="empty">شارژی ثبت نشده است.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="7" class="empty">
+                شارژی ثبت نشده است.
+            </td>
+        </tr>
+        """
 
     content = f"""
-    <div class="panel"><h2>درخواست‌های شارژ جم</h2>
-    <p class="muted">با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.</p>
-    <div class="table-wrap"><table>
-    <thead><tr><th>شناسه</th><th>شناسه تلگرام</th><th>مقدار جم</th>
-    <th>مبلغ پرداختی</th><th>رسید</th><th>وضعیت</th><th>عملیات</th></tr></thead>
-    <tbody>{rows}</tbody></table></div></div>
+    <div class="panel">
+        <h2>درخواست‌های شارژ جم</h2>
+        <p class="muted">
+            با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.
+        </p>
+
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شناسه</th>
+            <th>شناسه تلگرام</th>
+            <th>مقدار جم</th>
+            <th>مبلغ پرداختی</th>
+            <th>رسید</th>
+            <th>وضعیت</th>
+            <th>عملیات</th>
+        </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+        </table>
+        </div>
+    </div>
     """
 
-    return page_layout(content, "topups", "مدیریت شارژهای جم")
+    return page_layout(
+        content,
+        "topups",
+        "مدیریت شارژهای جم",
+    )
 
 
 @app.post("/topups/{topup_id}/approve")
-async def approve_topup(request: Request, topup_id: int):
+async def approve_topup(
+    request: Request,
+    topup_id: int,
+):
     check = login_required(request)
     if check:
         return check
 
     async with Session() as s:
         async with s.begin():
-            topup = await s.get(GemTopup, topup_id, with_for_update=True)
+            topup = await s.get(
+                GemTopup,
+                topup_id,
+                with_for_update=True,
+            )
 
-            if topup is None or topup.status != "pending" or topup.amount_gem <= 0:
+            if (
+                topup is None
+                or topup.status != "pending"
+                or topup.amount_gem <= 0
+            ):
                 return redirect("/topups")
 
-            vault = await s.get(GemVault, 1, with_for_update=True)
+            vault = await s.get(
+                GemVault,
+                1,
+                with_for_update=True,
+            )
 
-            if vault is None or vault.balance < topup.amount_gem:
+            if (
+                vault is None
+                or vault.balance < topup.amount_gem
+            ):
                 return redirect("/topups")
 
             result = await s.execute(
@@ -1051,6 +1480,7 @@ async def approve_topup(request: Request, topup_id: int):
                 .where(User.telegram_id == topup.telegram_id)
                 .with_for_update()
             )
+
             user = result.scalar_one_or_none()
 
             if user is None:
@@ -1073,23 +1503,31 @@ async def approve_topup(request: Request, topup_id: int):
 
 
 @app.post("/topups/{topup_id}/reject")
-async def reject_topup(request: Request, topup_id: int):
+async def reject_topup(
+    request: Request,
+    topup_id: int,
+):
     check = login_required(request)
     if check:
         return check
 
     async with Session() as s:
         async with s.begin():
-            topup = await s.get(GemTopup, topup_id, with_for_update=True)
+            topup = await s.get(
+                GemTopup,
+                topup_id,
+                with_for_update=True,
+            )
+
             if topup and topup.status == "pending":
                 topup.status = "rejected"
 
     return redirect("/topups")
 
 
-# ==========================================
+# =========================================================
 # سفارش‌ها
-# ==========================================
+# =========================================================
 
 @app.get("/orders", response_class=HTMLResponse)
 async def orders_page(request: Request):
@@ -1100,13 +1538,21 @@ async def orders_page(request: Request):
     async with Session() as s:
         orders = (
             await s.execute(
-                select(Order).order_by(desc(Order.created_at)).limit(200)
+                select(Order)
+                .order_by(desc(Order.created_at))
+                .limit(200)
             )
         ).scalars().all()
 
     rows = ""
 
     for order in orders:
+        receipt_label = (
+            "📎 فیش موجود"
+            if order.receipt_file_id
+            else "بدون فیش"
+        )
+
         rows += f"""
         <tr>
             <td>#{order.id}</td>
@@ -1116,27 +1562,127 @@ async def orders_page(request: Request):
             <td>{money(order.amount_toman)} تومان</td>
             <td>{safe(persian_datetime(order.created_at))}</td>
             <td>{status_badge(order.status)}</td>
-            <td><a class="btn small" href="/orders/{order.id}">مشاهده و ویرایش</a></td>
+            <td>{receipt_label}</td>
+            <td>
+                <a class="btn small" href="/orders/{order.id}">
+                    مشاهده و ویرایش
+                </a>
+            </td>
         </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="8" class="empty">سفارشی وجود ندارد.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="9" class="empty">
+                سفارشی وجود ندارد.
+            </td>
+        </tr>
+        """
 
     content = f"""
-    <div class="panel"><h2>لیست سفارش‌ها</h2>
-    <div class="table-wrap"><table>
-    <thead><tr><th>شماره</th><th>شناسه تلگرام</th><th>نوع محصول</th>
-    <th>مبلغ جم</th><th>مبلغ تومان</th><th>تاریخ ثبت (شمسی)</th>
-    <th>وضعیت</th><th>جزئیات</th></tr></thead>
-    <tbody>{rows}</tbody></table></div></div>
+    <div class="panel">
+        <h2>لیست سفارش‌ها</h2>
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شماره</th>
+            <th>شناسه تلگرام</th>
+            <th>نوع محصول</th>
+            <th>مبلغ جم</th>
+            <th>مبلغ تومان</th>
+            <th>تاریخ ثبت (شمسی)</th>
+            <th>وضعیت</th>
+            <th>فیش</th>
+            <th>جزئیات</th>
+        </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+        </table>
+        </div>
+    </div>
     """
 
-    return page_layout(content, "orders", "مدیریت سفارش‌ها")
+    return page_layout(
+        content,
+        "orders",
+        "مدیریت سفارش‌ها",
+    )
 
+
+# =========================================================
+# مشاهده فیش سفارش
+# =========================================================
+
+@app.get("/orders/{order_id}/receipt")
+async def view_order_receipt(
+    request: Request,
+    order_id: int,
+):
+    check = login_required(request)
+    if check:
+        raise HTTPException(
+            status_code=401,
+            detail="ابتدا وارد پنل شوید.",
+        )
+
+    async with Session() as s:
+        order = await s.get(Order, order_id)
+
+        if not order:
+            raise HTTPException(
+                status_code=404,
+                detail="سفارش پیدا نشد.",
+            )
+
+        file_id = order.receipt_file_id
+
+    if not file_id:
+        raise HTTPException(
+            status_code=404,
+            detail="برای این سفارش فیشی ثبت نشده است.",
+        )
+
+    try:
+        content, content_type, file_path = (
+            await telegram_download_file(file_id)
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"دریافت فیش از تلگرام ناموفق بود: {exc}",
+        )
+
+    # نوع فایل را از تلگرام دریافت می‌کنیم.
+    # فایل به‌صورت inline به مرورگر ارسال می‌شود.
+    filename = file_path.split("/")[-1]
+    safe_filename = quote(filename)
+
+    headers = {
+        "Content-Disposition": (
+            f"inline; filename*=UTF-8''{safe_filename}"
+        ),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers=headers,
+    )
+
+
+# =========================================================
+# جزئیات سفارش
+# =========================================================
 
 @app.get("/orders/{order_id}", response_class=HTMLResponse)
-async def order_detail(request: Request, order_id: int):
+async def order_detail(
+    request: Request,
+    order_id: int,
+):
     check = login_required(request)
     if check:
         return check
@@ -1147,8 +1693,12 @@ async def order_detail(request: Request, order_id: int):
     if not order:
         return redirect("/orders")
 
-    is_vpn = str(order.product_type).lower() == "vpn"
+    is_vpn = (
+        str(order.product_type).lower() == "vpn"
+    )
+
     has_config = bool(order.config_encrypted)
+    has_receipt = bool(order.receipt_file_id)
 
     error_message = request.query_params.get("error", "")
     success_message = request.query_params.get("success", "")
@@ -1156,60 +1706,158 @@ async def order_detail(request: Request, order_id: int):
     notices = ""
 
     if error_message:
-        notices += f'<div class="notice error">{safe(error_message)}</div>'
+        notices += (
+            f'<div class="notice error">'
+            f'{safe(error_message)}</div>'
+        )
 
     if success_message:
-        notices += f'<div class="notice">{safe(success_message)}</div>'
+        notices += (
+            f'<div class="notice">'
+            f'{safe(success_message)}</div>'
+        )
 
-    service_section = ""
+    # -----------------------------------------------------
+    # بخش فیش واریزی
+    # -----------------------------------------------------
+
+    if has_receipt:
+        receipt_section = f"""
+        <div class="panel">
+            <h2>🧾 فیش واریزی مشتری</h2>
+
+            <div class="notice">
+                مشتری برای این سفارش فیش پرداخت ارسال کرده است.
+                قبل از تأیید سفارش، مبلغ و اطلاعات فیش را بررسی کن.
+            </div>
+
+            <p class="muted">
+                فایل فیش از تلگرام دریافت می‌شود و فقط مدیر واردشده
+                به پنل می‌تواند آن را مشاهده کند.
+            </p>
+
+            <div class="actions">
+                <a class="btn green"
+                    href="/orders/{order.id}/receipt"
+                    target="_blank" rel="noopener">
+                    👁️ مشاهده فیش در صفحه جدید
+                </a>
+
+                <a class="btn gray"
+                    href="/orders/{order.id}/receipt"
+                    download>
+                    ⬇️ دریافت فیش
+                </a>
+            </div>
+
+            <div style="margin-top:18px">
+                <iframe
+                    class="receipt-frame"
+                    src="/orders/{order.id}/receipt"
+                    title="فیش پرداخت سفارش {order.id}">
+                </iframe>
+            </div>
+        </div>
+        """
+    else:
+        receipt_section = """
+        <div class="panel">
+            <h2>🧾 فیش واریزی مشتری</h2>
+            <div class="notice error">
+                برای این سفارش فیشی در دیتابیس ثبت نشده است.
+            </div>
+        </div>
+        """
+
+    # -----------------------------------------------------
+    # بخش تحویل VPN
+    # -----------------------------------------------------
 
     if is_vpn:
         started = ""
         expires = ""
 
         if order.service_started_at:
-            started = order.service_started_at.astimezone(TEHRAN).date().isoformat()
+            started = (
+                order.service_started_at
+                .astimezone(TEHRAN)
+                .date()
+                .isoformat()
+            )
 
         if order.service_expires_at:
-            expires = order.service_expires_at.astimezone(TEHRAN).date().isoformat()
+            expires = (
+                order.service_expires_at
+                .astimezone(TEHRAN)
+                .date()
+                .isoformat()
+            )
 
         service_section = f"""
         <div class="panel">
             <h2>🔐 تحویل سرویس VPN</h2>
+
             <p class="muted">
-                کانفیگ را در این قسمت وارد کن. پس از ارسال موفق، کانفیگ رمزگذاری‌شده
-                در سفارش ذخیره و وضعیت آن تکمیل می‌شود.
+                کانفیگ را وارد کن. ابتدا اطلاعات در دیتابیس ذخیره
+                می‌شود و سپس پیام برای مشتری ارسال خواهد شد.
+                اگر ارسال تلگرام ناموفق باشد، امکان ارسال مجدد وجود دارد.
             </p>
 
-            <form method="post" action="/orders/{order.id}/send-config"
+            <form method="post"
+                action="/orders/{order.id}/send-config"
                 onsubmit="return confirm('کانفیگ برای مشتری ارسال شود؟')">
 
                 <label>کانفیگ یا لینک اتصال VPN</label>
-                <textarea class="code-input" name="config" rows="8"
-                    placeholder="کانفیگ VPN را اینجا قرار بده..." required></textarea>
+
+                <textarea
+                    class="code-input"
+                    name="config"
+                    rows="8"
+                    placeholder="کانفیگ VPN را اینجا قرار بده..."
+                    required></textarea>
 
                 <div class="form-grid">
                     <div>
                         <label>تاریخ شروع سرویس</label>
-                        <input type="date" name="started_at" value="{started}" required>
+                        <input
+                            type="date"
+                            name="started_at"
+                            value="{started}"
+                            required>
                     </div>
+
                     <div>
                         <label>تاریخ انقضای سرویس</label>
-                        <input type="date" name="expires_at" value="{expires}" required>
+                        <input
+                            type="date"
+                            name="expires_at"
+                            value="{expires}"
+                            required>
                     </div>
                 </div>
 
-                <button class="btn green" type="submit">🚀 ثبت و ارسال کانفیگ به مشتری</button>
+                <button class="btn green" type="submit">
+                    🚀 ثبت و ارسال کانفیگ به مشتری
+                </button>
             </form>
 
             <div style="margin-top:20px">
                 <h2>وضعیت کانفیگ</h2>
-                {"<div class='notice'>کانفیگ برای این سفارش ثبت شده است.</div>" if has_config else "<div class='muted'>هنوز کانفیگی برای این سفارش ثبت نشده است.</div>"}
+
+                {
+                    "<div class='notice'>کانفیگ این سفارش ذخیره شده است.</div>"
+                    if has_config
+                    else "<div class='muted'>هنوز کانفیگی برای این سفارش ثبت نشده است.</div>"
+                }
             </div>
 
-            <form method="post" action="/orders/{order.id}/resend-config"
-                onsubmit="return confirm('کانفیگ ذخیره‌شده دوباره برای مشتری ارسال شود؟')">
-                <button class="btn gray" type="submit" {"disabled" if not has_config else ""}>
+            <form method="post"
+                action="/orders/{order.id}/resend-config"
+                onsubmit="return confirm('کانفیگ ذخیره‌شده دوباره ارسال شود؟')">
+
+                <button class="btn gray"
+                    type="submit"
+                    {"disabled" if not has_config else ""}>
                     🔁 ارسال مجدد کانفیگ
                 </button>
             </form>
@@ -1219,50 +1867,122 @@ async def order_detail(request: Request, order_id: int):
         service_section = """
         <div class="panel">
             <h2>محصول تلگرام پرمیوم</h2>
-            <p class="muted">برای این نوع سفارش، بخش ارسال کانفیگ VPN غیرفعال است.</p>
+            <p class="muted">
+                برای این نوع سفارش، بخش ارسال کانفیگ VPN غیرفعال است.
+            </p>
         </div>
         """
 
+    # -----------------------------------------------------
+    # اطلاعات سفارش و وضعیت
+    # -----------------------------------------------------
+
     content = f"""
     {notices}
+
+    {receipt_section}
+
     <div class="panel">
-        <h2>سفارش شماره {order.id}</h2>
-        <p>شناسه تلگرام مشتری: <b>{safe(order.telegram_id)}</b></p>
-        <p>نوع محصول: <b>{safe(order.product_type)}</b></p>
-        <p>نام محصول: <b>{safe(order.product_name)}</b></p>
-        <p>مبلغ جم: <b>{money(order.amount_gem)}</b></p>
-        <p>مبلغ تومان: <b>{money(order.amount_toman)}</b></p>
-        <p>تاریخ ساخت سفارش: <b>{safe(persian_datetime(order.created_at))}</b></p>
-        <p>وضعیت فعلی: {status_badge(order.status)}</p>
+        <h2>اطلاعات سفارش شماره {order.id}</h2>
 
-        <p>شروع سرویس: <b>{safe(persian_datetime(order.service_started_at))}</b></p>
-        <p>انقضای سرویس: <b>{safe(persian_datetime(order.service_expires_at))}</b></p>
+        <p>شناسه تلگرام مشتری:
+            <b>{safe(order.telegram_id)}</b>
+        </p>
 
-        <form method="post" action="/orders/{order.id}/update">
+        <p>نوع محصول:
+            <b>{safe(order.product_type)}</b>
+        </p>
+
+        <p>نام محصول:
+            <b>{safe(order.product_name)}</b>
+        </p>
+
+        <p>مبلغ جم:
+            <b>{money(order.amount_gem)}</b>
+        </p>
+
+        <p>مبلغ تومان:
+            <b>{money(order.amount_toman)}</b>
+        </p>
+
+        <p>تاریخ ساخت سفارش:
+            <b>{safe(persian_datetime(order.created_at))}</b>
+        </p>
+
+        <p>شروع سرویس:
+            <b>{safe(persian_datetime(order.service_started_at))}</b>
+        </p>
+
+        <p>انقضای سرویس:
+            <b>{safe(persian_datetime(order.service_expires_at))}</b>
+        </p>
+
+        <p>وضعیت فعلی:
+            {status_badge(order.status)}
+        </p>
+
+        <form method="post"
+            action="/orders/{order.id}/update">
+
             <label>وضعیت سفارش</label>
+
             <select name="status">
-                <option value="pending" {"selected" if order.status == "pending" else ""}>در انتظار</option>
-                <option value="approved" {"selected" if order.status == "approved" else ""}>تأیید شده</option>
-                <option value="completed" {"selected" if order.status == "completed" else ""}>تکمیل شده</option>
-                <option value="rejected" {"selected" if order.status == "rejected" else ""}>رد شده</option>
-                <option value="cancelled" {"selected" if order.status == "cancelled" else ""}>لغو شده</option>
+                <option value="pending"
+                    {"selected" if order.status == "pending" else ""}>
+                    در انتظار
+                </option>
+
+                <option value="approved"
+                    {"selected" if order.status == "approved" else ""}>
+                    تأیید شده
+                </option>
+
+                <option value="completed"
+                    {"selected" if order.status == "completed" else ""}>
+                    تکمیل شده
+                </option>
+
+                <option value="rejected"
+                    {"selected" if order.status == "rejected" else ""}>
+                    رد شده
+                </option>
+
+                <option value="cancelled"
+                    {"selected" if order.status == "cancelled" else ""}>
+                    لغو شده
+                </option>
             </select>
 
             <label>توضیحات سفارش</label>
-            <textarea name="description" rows="4">{safe(order.description)}</textarea>
+
+            <textarea name="description"
+                rows="4">{safe(order.description)}</textarea>
 
             <div class="form-actions">
-                <button class="btn" type="submit">💾 ذخیره سفارش</button>
-                <a href="/orders" class="btn gray">بازگشت</a>
+                <button class="btn" type="submit">
+                    💾 ذخیره سفارش
+                </button>
+
+                <a href="/orders" class="btn gray">
+                    بازگشت
+                </a>
             </div>
         </form>
     </div>
+
     {service_section}
     """
 
-    return page_layout(content, "orders", f"سفارش #{order.id}")
+    return page_layout(
+        content,
+        "orders",
+        f"سفارش #{order.id}",
+    )
 
 
+# =========================================================
+# ثبت و ارسال کانفیگ
+# =========================================================
 
 @app.post("/orders/{order_id}/send-config")
 async def send_order_config(
@@ -1279,66 +1999,20 @@ async def send_order_config(
     config = config.strip()
 
     if not config:
-        return redirect(f"/orders/{order_id}")
+        return redirect(
+            f"/orders/{order_id}?error=کانفیگ خالی است."
+        )
 
     try:
         started = parse_service_date(started_at)
         expires = parse_service_date(expires_at)
 
-        if not started or not expires or expires <= started:
-            return redirect(f"/orders/{order_id}")
-
-        encrypted = encrypt_config(config)
-
-    except Exception:
-        return redirect(f"/orders/{order_id}")
-
-    async with Session() as s:
-        async with s.begin():
-            order = await s.get(Order, order_id)
-
-            if order is None:
-                return redirect("/orders")
-
-            if str(order.product_type).lower() != "vpn":
-                return redirect(f"/orders/{order_id}")
-
-            message = (
-                "✅ سرویس VPN شما آماده شد.\n\n"
-                f"شماره سفارش: {order.id}\n"
-                f"شروع سرویس: {started_at}\n"
-                f"انقضای سرویس: {expires_at}\n\n"
-                "🔐 کانفیگ اتصال شما:\n\n"
-                f"{config}\n\n"
-                "این اطلاعات را نزد خود نگه دارید."
+        if not started or not expires:
+            return redirect(
+                f"/orders/{order_id}?error=تاریخ‌ها معتبر نیستند."
             )
 
-            try:
-                await telegram_send_message(order.telegram_id, message)
-            except Exception:
-                return redirect(f"/orders/{order_id}")
-
-            order.config_encrypted = encrypted
-            order.service_started_at = started
-            order.service_expires_at = expires
-            order.status = "completed"
-
-    return redirect(f"/orders/{order_id}?success=کانفیگ ارسال شد")
-
-    check = login_required(request)
-    if check:
-        return check
-
-    config = config.strip()
-
-    if not config:
-        return redirect(f"/orders/{order_id}?error=کانفیگ خالی است.")
-
-    try:
-        started = parse_service_date(started_at)
-        expires = parse_service_date(expires_at)
-
-        if not started or not expires or expires <= started:
+        if expires <= started:
             return redirect(
                 f"/orders/{order_id}?error=تاریخ انقضا باید بعد از تاریخ شروع باشد."
             )
@@ -1346,49 +2020,81 @@ async def send_order_config(
         encrypted = encrypt_config(config)
 
     except Exception as exc:
-        return redirect(f"/orders/{order_id}?error={safe(str(exc))}")
-
-    async with Session() as s:
-        order = await s.get(Order, order_id)
-
-        if not order:
-            return redirect("/orders")
-
-        if str(order.product_type).lower() != "vpn":
-            return redirect(f"/orders/{order_id}?error=این سفارش از نوع VPN نیست.")
-
-        telegram_id = order.telegram_id
-
-        message = (
-            "✅ سرویس VPN شما آماده شد.\n\n"
-            f"شماره سفارش: {order.id}\n"
-            f"شروع سرویس: {started_at}\n"
-            f"انقضای سرویس: {expires_at}\n\n"
-            "🔐 کانفیگ اتصال شما:\n\n"
-            f"{config}\n\n"
-            "این اطلاعات را نزد خود نگه دارید."
+        return redirect(
+            f"/orders/{order_id}?error={quote(str(exc))}"
         )
 
-        try:
-            await telegram_send_message(telegram_id, message)
-        except Exception as exc:
-            return redirect(
-                f"/orders/{order_id}?error={safe(str(exc))}"
+    # ابتدا اطلاعات در دیتابیس ذخیره می‌شوند.
+    # در صورت خطای ارسال، کانفیگ از بین نمی‌رود و می‌توان دوباره فرستاد.
+    async with Session() as s:
+        async with s.begin():
+            order = await s.get(
+                Order,
+                order_id,
+                with_for_update=True,
             )
 
-        async with s.begin():
+            if order is None:
+                return redirect("/orders")
+
+            if str(order.product_type).lower() != "vpn":
+                return redirect(
+                    f"/orders/{order_id}?error=این سفارش از نوع VPN نیست."
+                )
+
+            telegram_id = order.telegram_id
+
             order.config_encrypted = encrypted
             order.service_started_at = started
             order.service_expires_at = expires
-            order.status = "completed"
+
+    message = (
+        "✅ سرویس VPN شما آماده شد.\n\n"
+        f"شماره سفارش: {order_id}\n"
+        f"شروع سرویس: {started_at}\n"
+        f"انقضای سرویس: {expires_at}\n\n"
+        "🔐 کانفیگ اتصال شما:\n\n"
+        f"{config}\n\n"
+        "این اطلاعات را نزد خود نگه دارید."
+    )
+
+    try:
+        await telegram_send_message(
+            telegram_id,
+            message,
+        )
+
+    except Exception as exc:
+        return redirect(
+            f"/orders/{order_id}?error={quote(str(exc))}"
+        )
+
+    # فقط بعد از ارسال موفق، وضعیت تکمیل می‌شود.
+    async with Session() as s:
+        async with s.begin():
+            order = await s.get(
+                Order,
+                order_id,
+                with_for_update=True,
+            )
+
+            if order:
+                order.status = "completed"
 
     return redirect(
         f"/orders/{order_id}?success=کانفیگ با موفقیت برای مشتری ارسال شد."
     )
 
 
+# =========================================================
+# ارسال مجدد کانفیگ
+# =========================================================
+
 @app.post("/orders/{order_id}/resend-config")
-async def resend_order_config(request: Request, order_id: int):
+async def resend_order_config(
+    request: Request,
+    order_id: int,
+):
     check = login_required(request)
     if check:
         return check
@@ -1400,46 +2106,78 @@ async def resend_order_config(request: Request, order_id: int):
             return redirect("/orders")
 
         if str(order.product_type).lower() != "vpn":
-            return redirect(f"/orders/{order_id}?error=این سفارش VPN نیست.")
+            return redirect(
+                f"/orders/{order_id}?error=این سفارش VPN نیست."
+            )
 
         if not order.config_encrypted:
-            return redirect(f"/orders/{order_id}?error=برای این سفارش کانفیگی ثبت نشده است.")
+            return redirect(
+                f"/orders/{order_id}?error=برای این سفارش کانفیگی ثبت نشده است."
+            )
 
         try:
-            config = decrypt_config(order.config_encrypted)
+            config = decrypt_config(
+                order.config_encrypted
+            )
+
         except InvalidToken:
             return redirect(
                 f"/orders/{order_id}?error=رمزگشایی کانفیگ ناموفق بود؛ کلید رمزگذاری را بررسی کن."
             )
+
         except Exception as exc:
-            return redirect(f"/orders/{order_id}?error={safe(str(exc))}")
+            return redirect(
+                f"/orders/{order_id}?error={quote(str(exc))}"
+            )
+
+        telegram_id = order.telegram_id
 
         started = (
-            order.service_started_at.astimezone(TEHRAN).date().isoformat()
-            if order.service_started_at else "ثبت نشده"
+            order.service_started_at
+            .astimezone(TEHRAN)
+            .date()
+            .isoformat()
+            if order.service_started_at
+            else "ثبت نشده"
         )
 
         expires = (
-            order.service_expires_at.astimezone(TEHRAN).date().isoformat()
-            if order.service_expires_at else "ثبت نشده"
+            order.service_expires_at
+            .astimezone(TEHRAN)
+            .date()
+            .isoformat()
+            if order.service_expires_at
+            else "ثبت نشده"
         )
 
-        message = (
-            "🔁 ارسال مجدد اطلاعات سرویس VPN\n\n"
-            f"شماره سفارش: {order.id}\n"
-            f"شروع سرویس: {started}\n"
-            f"انقضای سرویس: {expires}\n\n"
-            "🔐 کانفیگ اتصال:\n\n"
-            f"{config}"
+    message = (
+        "🔁 ارسال مجدد اطلاعات سرویس VPN\n\n"
+        f"شماره سفارش: {order_id}\n"
+        f"شروع سرویس: {started}\n"
+        f"انقضای سرویس: {expires}\n\n"
+        "🔐 کانفیگ اتصال:\n\n"
+        f"{config}"
+    )
+
+    try:
+        await telegram_send_message(
+            telegram_id,
+            message,
         )
 
-        try:
-            await telegram_send_message(order.telegram_id, message)
-        except Exception as exc:
-            return redirect(f"/orders/{order_id}?error={safe(str(exc))}")
+    except Exception as exc:
+        return redirect(
+            f"/orders/{order_id}?error={quote(str(exc))}"
+        )
 
-    return redirect(f"/orders/{order_id}?success=کانفیگ دوباره ارسال شد.")
+    return redirect(
+        f"/orders/{order_id}?success=کانفیگ دوباره ارسال شد."
+    )
 
+
+# =========================================================
+# ذخیره تغییرات سفارش
+# =========================================================
 
 @app.post("/orders/{order_id}/update")
 async def update_order(
@@ -1453,7 +2191,11 @@ async def update_order(
         return check
 
     allowed_statuses = {
-        "pending", "approved", "completed", "rejected", "cancelled"
+        "pending",
+        "approved",
+        "completed",
+        "rejected",
+        "cancelled",
     }
 
     if status not in allowed_statuses:
@@ -1470,62 +2212,119 @@ async def update_order(
     return redirect("/orders")
 
 
-# ==========================================
+# =========================================================
 # کاربران
-# ==========================================
+# =========================================================
 
 @app.get("/users", response_class=HTMLResponse)
-async def users_page(request: Request, q: str = ""):
+async def users_page(
+    request: Request,
+    q: str = "",
+):
     check = login_required(request)
     if check:
         return check
 
     async with Session() as s:
-        query = select(User).order_by(desc(User.id)).limit(200)
+        query = (
+            select(User)
+            .order_by(desc(User.id))
+            .limit(200)
+        )
 
         if q.strip():
             if q.strip().isdigit():
                 query = (
                     select(User)
-                    .where(User.telegram_id == int(q.strip()))
+                    .where(
+                        User.telegram_id == int(q.strip())
+                    )
                     .order_by(desc(User.id))
                 )
             else:
                 query = (
                     select(User)
-                    .where(User.username.ilike(f"%{q.strip()}%"))
+                    .where(
+                        User.username.ilike(
+                            f"%{q.strip()}%"
+                        )
+                    )
                     .order_by(desc(User.id))
                     .limit(200)
                 )
 
-        users = (await s.execute(query)).scalars().all()
+        users = (
+            await s.execute(query)
+        ).scalars().all()
 
     rows = ""
 
     for user in users:
-        username = f"@{safe(user.username)}" if user.username else "—"
+        username = (
+            f"@{safe(user.username)}"
+            if user.username
+            else "—"
+        )
 
         rows += f"""
-        <tr><td>#{user.id}</td><td>{safe(user.telegram_id)}</td>
-        <td>{username}</td><td>{money(user.gem_balance)} جم</td></tr>
+        <tr>
+            <td>#{user.id}</td>
+            <td>{safe(user.telegram_id)}</td>
+            <td>{username}</td>
+            <td>{money(user.gem_balance)} جم</td>
+        </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="4" class="empty">کاربری پیدا نشد.</td></tr>'
+        rows = """
+        <tr>
+            <td colspan="4" class="empty">
+                کاربری پیدا نشد.
+            </td>
+        </tr>
+        """
 
     content = f"""
-    <div class="panel"><h2>جستجوی کاربران</h2>
-        <form class="search" method="get" action="/users">
-            <input name="q" value="{safe(q)}" placeholder="شناسه تلگرام یا نام کاربری">
+    <div class="panel">
+        <h2>جستجوی کاربران</h2>
+
+        <form class="search"
+            method="get"
+            action="/users">
+
+            <input name="q"
+                value="{safe(q)}"
+                placeholder="شناسه تلگرام یا نام کاربری">
+
             <button class="btn">جستجو</button>
-            <a class="btn gray" href="/users">پاک کردن</a>
+
+            <a class="btn gray" href="/users">
+                پاک کردن
+            </a>
         </form>
     </div>
-    <div class="panel"><h2>لیست کاربران</h2>
-    <div class="table-wrap"><table>
-    <thead><tr><th>شناسه داخلی</th><th>شناسه تلگرام</th>
-    <th>نام کاربری</th><th>موجودی کیف پول</th></tr></thead>
-    <tbody>{rows}</tbody></table></div></div>
+
+    <div class="panel">
+        <h2>لیست کاربران</h2>
+
+        <div class="table-wrap">
+        <table>
+        <thead>
+        <tr>
+            <th>شناسه داخلی</th>
+            <th>شناسه تلگرام</th>
+            <th>نام کاربری</th>
+            <th>موجودی کیف پول</th>
+        </tr>
+        </thead>
+        <tbody>{rows}</tbody>
+        </table>
+        </div>
+    </div>
     """
 
-    return page_layout(content, "users", "مدیریت کاربران")
+    return page_layout(
+        content,
+        "users",
+        "مدیریت کاربران",
+    )
