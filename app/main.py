@@ -1,4 +1,4 @@
-```python
+
 import os
 import html
 import json
@@ -1316,4 +1316,3 @@ async def users_page(
     </div>
     """
     return page("کاربران", content, request)
-```
