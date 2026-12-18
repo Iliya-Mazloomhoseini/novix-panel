@@ -8,7 +8,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from sqlalchemy import select, func, desc
-from sqlalchemy import update as sql_update
 
 from app.db import Session, init_db
 from app.models import (
@@ -37,7 +36,7 @@ if not SESSION_SECRET:
 
 
 # =========================
-# راه‌اندازی برنامه
+# راه‌اندازی
 # =========================
 
 @asynccontextmanager
@@ -47,28 +46,21 @@ async def lifespan(app: FastAPI):
     async with Session() as s:
         async with s.begin():
             vault = await s.get(GemVault, 1)
-
             if vault is None:
-                vault = GemVault(id=1, balance=100000)
-                s.add(vault)
+                s.add(GemVault(id=1, balance=100000))
                 await s.flush()
 
-                s.add(
-                    GemLedger(
-                        amount=100000,
-                        transaction_type="initial",
-                        balance_after=100000,
-                        description="موجودی اولیه خزانه جم",
-                    )
-                )
+                s.add(GemLedger(
+                    amount=100000,
+                    transaction_type="initial",
+                    balance_after=100000,
+                    description="موجودی اولیه خزانه جم",
+                ))
 
     yield
 
 
-app = FastAPI(
-    title="No-vix Admin Panel",
-    lifespan=lifespan,
-)
+app = FastAPI(title="No-vix Admin Panel", lifespan=lifespan)
 
 app.add_middleware(
     SessionMiddleware,
@@ -79,13 +71,11 @@ app.add_middleware(
 
 
 # =========================
-# ابزارهای عمومی
+# ابزارها
 # =========================
 
 def safe(value):
-    if value is None:
-        return ""
-    return escape(str(value))
+    return "" if value is None else escape(str(value))
 
 
 def money(value):
@@ -109,6 +99,36 @@ def login_required(request: Request):
     return None
 
 
+def price_display(product):
+    if product.product_type == "vpn":
+        return f"💎 {money(product.price_gem)}"
+    return f"{money(product.price_toman)} تومان"
+
+
+def status_badge(status):
+    status = str(status or "").lower()
+
+    labels = {
+        "pending": "در انتظار",
+        "pending_delivery": "در انتظار تحویل",
+        "awaiting_service": "در انتظار سرویس",
+        "approved": "تأیید شده",
+        "rejected": "رد شده",
+        "completed": "تکمیل شده",
+        "cancelled": "لغو شده",
+    }
+
+    css = status if status in (
+        "pending", "approved", "rejected", "completed", "cancelled"
+    ) else ""
+
+    return (
+        f'<span class="badge {css}">'
+        f'{labels.get(status, safe(status))}'
+        f'</span>'
+    )
+
+
 def page_layout(content, active="dashboard", title="پنل مدیریت"):
     nav_items = [
         ("/", "dashboard", "داشبورد", "🏠"),
@@ -125,8 +145,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
         selected = "active" if active == key else ""
         nav += f"""
         <a class="nav-link {selected}" href="{url}">
-            <span>{icon}</span>
-            <span>{label}</span>
+            <span>{icon}</span><span>{label}</span>
         </a>
         """
 
@@ -137,409 +156,210 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{safe(title)} | No-vix</title>
-
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
 
 :root {{
-    --bg: #090b16;
-    --panel: #111426;
-    --panel2: #171b31;
-    --border: rgba(255,255,255,.08);
-    --text: #f5f5ff;
-    --muted: #9ba1bd;
-    --purple: #8b5cf6;
-    --pink: #ec4899;
-    --green: #22c55e;
-    --red: #ef4444;
-    --yellow: #f59e0b;
+    --bg:#090b16;
+    --panel:#111426;
+    --border:rgba(255,255,255,.08);
+    --text:#f5f5ff;
+    --muted:#9ba1bd;
+    --purple:#8b5cf6;
+    --pink:#ec4899;
 }}
 
-* {{
-    box-sizing: border-box;
-}}
+* {{box-sizing:border-box}}
 
 body {{
-    margin: 0;
+    margin:0;
     background:
-        radial-gradient(circle at 15% 10%, rgba(139,92,246,.13), transparent 30%),
-        radial-gradient(circle at 90% 80%, rgba(236,72,153,.08), transparent 30%),
-        var(--bg);
-    color: var(--text);
-    font-family: 'Vazirmatn', sans-serif;
+      radial-gradient(circle at 15% 10%,rgba(139,92,246,.13),transparent 30%),
+      radial-gradient(circle at 90% 80%,rgba(236,72,153,.08),transparent 30%),
+      var(--bg);
+    color:var(--text);
+    font-family:'Vazirmatn',sans-serif;
 }}
 
-a {{
-    color: inherit;
-    text-decoration: none;
-}}
+a {{color:inherit;text-decoration:none}}
+button,input,select,textarea {{font-family:inherit}}
 
-button, input, select, textarea {{
-    font-family: inherit;
-}}
-
-.app {{
-    display: flex;
-    min-height: 100vh;
-}}
+.app {{display:flex;min-height:100vh}}
 
 .sidebar {{
-    width: 250px;
-    background: rgba(17,20,38,.94);
-    border-left: 1px solid var(--border);
-    padding: 24px 16px;
-    position: fixed;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 20;
-    backdrop-filter: blur(20px);
+    width:250px;
+    background:rgba(17,20,38,.94);
+    border-left:1px solid var(--border);
+    padding:24px 16px;
+    position:fixed;
+    right:0;top:0;bottom:0;
+    z-index:20;
 }}
 
 .brand {{
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 10px 28px;
-    font-size: 21px;
-    font-weight: 800;
+    display:flex;align-items:center;gap:12px;
+    padding:8px 10px 28px;
+    font-size:21px;font-weight:800;
 }}
 
 .brand-icon {{
-    width: 42px;
-    height: 42px;
-    border-radius: 14px;
-    display: grid;
-    place-items: center;
-    background: linear-gradient(135deg,var(--purple),var(--pink));
-    box-shadow: 0 8px 30px rgba(139,92,246,.3);
+    width:42px;height:42px;border-radius:14px;
+    display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--purple),var(--pink));
 }}
 
-.nav-title {{
-    color: var(--muted);
-    font-size: 11px;
-    padding: 10px 12px;
-}}
+.nav-title {{color:var(--muted);font-size:11px;padding:10px 12px}}
 
 .nav-link {{
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    padding: 13px 14px;
-    margin: 5px 0;
-    border-radius: 12px;
-    color: var(--muted);
-    transition: .2s;
+    display:flex;gap:12px;align-items:center;
+    padding:13px 14px;margin:5px 0;
+    border-radius:12px;color:var(--muted);
 }}
 
-.nav-link:hover, .nav-link.active {{
-    color: white;
-    background: linear-gradient(110deg,rgba(139,92,246,.24),rgba(236,72,153,.12));
-    border: 1px solid rgba(139,92,246,.18);
+.nav-link:hover,.nav-link.active {{
+    color:white;
+    background:linear-gradient(110deg,rgba(139,92,246,.24),rgba(236,72,153,.12));
+    border:1px solid rgba(139,92,246,.18);
 }}
 
 .main {{
-    width: calc(100% - 250px);
-    margin-right: 250px;
-    padding: 30px;
-    min-width: 0;
+    width:calc(100% - 250px);
+    margin-right:250px;
+    padding:30px;
+    min-width:0;
 }}
 
 .topbar {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 15px;
-    margin-bottom: 28px;
+    display:flex;justify-content:space-between;
+    align-items:center;gap:15px;margin-bottom:28px;
 }}
 
-.topbar h1 {{
-    margin: 0;
-    font-size: 24px;
-}}
-
-.muted {{
-    color: var(--muted);
-    font-size: 13px;
-}}
+.topbar h1 {{margin:0;font-size:24px}}
+.muted {{color:var(--muted);font-size:13px}}
 
 .panel {{
-    background: linear-gradient(145deg,rgba(23,27,49,.95),rgba(17,20,38,.95));
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    padding: 22px;
-    margin-bottom: 20px;
-    box-shadow: 0 12px 35px rgba(0,0,0,.12);
+    background:linear-gradient(145deg,rgba(23,27,49,.95),rgba(17,20,38,.95));
+    border:1px solid var(--border);
+    border-radius:18px;padding:22px;margin-bottom:20px;
 }}
 
-.panel h2 {{
-    font-size: 17px;
-    margin: 0 0 18px;
-}}
+.panel h2 {{font-size:17px;margin:0 0 18px}}
 
 .stats {{
-    display: grid;
-    grid-template-columns: repeat(4,minmax(0,1fr));
-    gap: 16px;
-    margin-bottom: 22px;
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:16px;margin-bottom:22px;
 }}
 
 .stat {{
-    background: linear-gradient(145deg,#191d35,#111426);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    padding: 20px;
+    background:linear-gradient(145deg,#191d35,#111426);
+    border:1px solid var(--border);
+    border-radius:18px;padding:20px;
 }}
 
-.stat-icon {{
-    font-size: 24px;
-    margin-bottom: 12px;
+.stat-icon {{font-size:24px;margin-bottom:12px}}
+.stat-value {{font-size:25px;font-weight:800;margin:5px 0}}
+.stat-label {{color:var(--muted);font-size:13px}}
+
+.table-wrap {{overflow-x:auto}}
+
+table {{width:100%;border-collapse:collapse;min-width:650px}}
+
+th,td {{
+    padding:14px 12px;text-align:right;
+    border-bottom:1px solid var(--border);
+    font-size:13px;
 }}
 
-.stat-value {{
-    font-size: 25px;
-    font-weight: 800;
-    margin: 5px 0;
-}}
-
-.stat-label {{
-    color: var(--muted);
-    font-size: 13px;
-}}
-
-.table-wrap {{
-    overflow-x: auto;
-}}
-
-table {{
-    width: 100%;
-    border-collapse: collapse;
-    min-width: 650px;
-}}
-
-th, td {{
-    padding: 14px 12px;
-    text-align: right;
-    border-bottom: 1px solid var(--border);
-    font-size: 13px;
-}}
-
-th {{
-    color: var(--muted);
-    font-weight: 500;
-}}
-
-td {{
-    color: #e8e9f5;
-}}
-
-tr:last-child td {{
-    border-bottom: 0;
-}}
+th {{color:var(--muted);font-weight:500}}
+td {{color:#e8e9f5}}
+tr:last-child td {{border-bottom:0}}
 
 .btn {{
-    border: 0;
-    border-radius: 10px;
-    padding: 10px 15px;
-    color: white;
-    background: linear-gradient(120deg,var(--purple),var(--pink));
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+    border:0;border-radius:10px;padding:10px 15px;
+    color:white;background:linear-gradient(120deg,var(--purple),var(--pink));
+    cursor:pointer;font-size:13px;font-weight:600;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
 }}
 
-.btn:hover {{
-    filter: brightness(1.12);
+.btn:hover {{filter:brightness(1.12)}}
+.btn.small {{padding:7px 10px;font-size:12px}}
+.btn.green {{background:#15803d}}
+.btn.red {{background:#b91c1c}}
+.btn.gray {{background:#343951}}
+.btn.yellow {{background:#a16207}}
+
+.actions {{display:flex;gap:7px;flex-wrap:wrap}}
+
+input,select,textarea {{
+    width:100%;background:#0c1020;
+    border:1px solid rgba(255,255,255,.12);
+    border-radius:11px;padding:12px 14px;
+    color:white;outline:none;margin:7px 0 15px;
 }}
 
-.btn.small {{
-    padding: 7px 10px;
-    font-size: 12px;
+input:focus,select:focus,textarea:focus {{
+    border-color:var(--purple);
 }}
 
-.btn.green {{
-    background: #15803d;
-}}
-
-.btn.red {{
-    background: #b91c1c;
-}}
-
-.btn.gray {{
-    background: #343951;
-}}
-
-.btn.yellow {{
-    background: #a16207;
-}}
-
-.actions {{
-    display: flex;
-    gap: 7px;
-    flex-wrap: wrap;
-}}
-
-input, select, textarea {{
-    width: 100%;
-    background: #0c1020;
-    border: 1px solid rgba(255,255,255,.12);
-    border-radius: 11px;
-    padding: 12px 14px;
-    color: white;
-    outline: none;
-    margin: 7px 0 15px;
-}}
-
-input:focus, select:focus, textarea:focus {{
-    border-color: var(--purple);
-    box-shadow: 0 0 0 3px rgba(139,92,246,.12);
-}}
-
-label {{
-    color: #c5c8dc;
-    font-size: 13px;
-}}
+label {{color:#c5c8dc;font-size:13px}}
 
 .form-grid {{
-    display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
-    gap: 14px;
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:14px;
 }}
 
-.form-actions {{
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-}}
+.form-actions {{display:flex;gap:10px;flex-wrap:wrap}}
 
 .badge {{
-    display: inline-block;
-    border-radius: 20px;
-    padding: 5px 10px;
-    font-size: 11px;
-    background: #343951;
+    display:inline-block;border-radius:20px;
+    padding:5px 10px;font-size:11px;background:#343951;
 }}
 
-.badge.pending {{
-    color: #fbbf24;
-    background: rgba(245,158,11,.12);
+.badge.pending {{color:#fbbf24;background:rgba(245,158,11,.12)}}
+.badge.approved,.badge.completed {{color:#4ade80;background:rgba(34,197,94,.12)}}
+.badge.rejected,.badge.cancelled {{color:#f87171;background:rgba(239,68,68,.12)}}
+
+.empty {{text-align:center;padding:35px;color:var(--muted)}}
+.search {{display:flex;gap:10px;align-items:center}}
+.search input {{margin:0}}
+.mobile-menu {{display:none}}
+
+.mobile-nav {{
+    display:none;background:#171b31;
+    border:1px solid var(--border);
+    border-radius:14px;padding:10px;margin-bottom:15px;
 }}
 
-.badge.approved {{
-    color: #4ade80;
-    background: rgba(34,197,94,.12);
-}}
-
-.badge.rejected {{
-    color: #f87171;
-    background: rgba(239,68,68,.12);
-}}
-
-.empty {{
-    text-align: center;
-    padding: 35px;
-    color: var(--muted);
-}}
-
-.search {{
-    display: flex;
-    gap: 10px;
-    align-items: center;
-}}
-
-.search input {{
-    margin: 0;
-}}
-
-.mobile-menu {{
-    display: none;
-}}
+.mobile-nav.open {{display:block}}
+.mobile-nav a {{display:block;padding:10px;color:var(--muted)}}
 
 @media(max-width:1000px) {{
-    .stats {{
-        grid-template-columns: repeat(2,minmax(0,1fr));
-    }}
+    .stats {{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }}
 
 @media(max-width:700px) {{
-    .sidebar {{
-        display: none;
-    }}
-
-    .main {{
-        width: 100%;
-        margin: 0;
-        padding: 18px 13px;
-    }}
-
-    .stats {{
-        grid-template-columns: repeat(2,minmax(0,1fr));
-        gap: 10px;
-    }}
-
-    .stat {{
-        padding: 14px;
-    }}
-
-    .stat-value {{
-        font-size: 20px;
-    }}
-
-    .panel {{
-        padding: 15px;
-    }}
-
-    .form-grid {{
-        grid-template-columns: 1fr;
-        gap: 0;
-    }}
-
-    .topbar h1 {{
-        font-size: 19px;
-    }}
-
-    .mobile-menu {{
-        display: inline-flex;
-    }}
-}}
-
-.mobile-nav {{
-    display: none;
-    background: #171b31;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 10px;
-    margin-bottom: 15px;
-}}
-
-.mobile-nav.open {{
-    display: block;
-}}
-
-.mobile-nav a {{
-    display: block;
-    padding: 10px;
-    color: var(--muted);
+    .sidebar {{display:none}}
+    .main {{width:100%;margin:0;padding:18px 13px}}
+    .stats {{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+    .stat {{padding:14px}}
+    .stat-value {{font-size:20px}}
+    .panel {{padding:15px}}
+    .form-grid {{grid-template-columns:1fr;gap:0}}
+    .topbar h1 {{font-size:19px}}
+    .mobile-menu {{display:inline-flex}}
 }}
 </style>
 </head>
-
 <body>
 <div class="app">
-
 <aside class="sidebar">
     <div class="brand">
         <div class="brand-icon">N</div>
         <span>No-vix</span>
     </div>
-
     <div class="nav-title">مدیریت فروشگاه</div>
     {nav}
-
     <div style="position:absolute;bottom:22px;right:16px;left:16px">
         <a class="nav-link" href="/logout">🚪 خروج از پنل</a>
         <div class="muted" style="padding:10px">No-vix Admin Panel</div>
@@ -552,37 +372,21 @@ label {{
             <h1>{safe(title)}</h1>
             <div class="muted">مدیریت فروشگاه نوویکس</div>
         </div>
-        <button class="btn mobile-menu" onclick="document.getElementById('mobileNav').classList.toggle('open')">
-            ☰ منو
+        <button class="btn mobile-menu"
+          onclick="document.getElementById('mobileNav').classList.toggle('open')">
+          ☰ منو
         </button>
     </div>
-
     <div class="mobile-nav" id="mobileNav">
         {nav}
         <a href="/logout">🚪 خروج</a>
     </div>
-
     {content}
 </main>
 </div>
 </body>
 </html>
 """)
-
-
-def status_badge(status):
-    status = str(status or "").lower()
-
-    labels = {
-        "pending": "در انتظار",
-        "approved": "تأیید شده",
-        "rejected": "رد شده",
-        "completed": "تکمیل شده",
-        "cancelled": "لغو شده",
-    }
-
-    css = status if status in labels else ""
-    return f'<span class="badge {css}">{labels.get(status, safe(status))}</span>'
 
 
 # =========================
@@ -610,52 +414,30 @@ def login_html(error=""):
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap');
 *{{box-sizing:border-box}}
 body{{
-    margin:0;
-    min-height:100vh;
-    display:grid;
-    place-items:center;
+    margin:0;min-height:100vh;display:grid;place-items:center;
     background:radial-gradient(circle at 20% 20%,#302052,transparent 35%),#090b16;
-    font-family:Vazirmatn,sans-serif;
-    color:white;
-    padding:20px;
+    font-family:Vazirmatn,sans-serif;color:white;padding:20px;
 }}
 .card{{
-    width:100%;
-    max-width:410px;
-    background:#171b31;
-    border:1px solid #ffffff18;
-    padding:30px;
-    border-radius:22px;
-    box-shadow:0 20px 70px #0008;
+    width:100%;max-width:410px;background:#171b31;
+    border:1px solid #ffffff18;padding:30px;border-radius:22px;
 }}
 h1{{font-size:23px;margin-top:0}}
 p{{color:#9ba1bd;font-size:13px}}
 label{{font-size:13px;color:#c5c8dc}}
 input{{
-    width:100%;
-    background:#0c1020;
-    border:1px solid #ffffff20;
-    border-radius:11px;
-    padding:13px;
-    margin:8px 0 18px;
-    color:white;
-    font-family:inherit;
+    width:100%;background:#0c1020;border:1px solid #ffffff20;
+    border-radius:11px;padding:13px;margin:8px 0 18px;
+    color:white;font-family:inherit;
 }}
 button{{
-    width:100%;
-    padding:13px;
-    border:0;
-    border-radius:11px;
+    width:100%;padding:13px;border:0;border-radius:11px;
     background:linear-gradient(120deg,#8b5cf6,#ec4899);
-    color:white;
-    font-family:inherit;
-    font-weight:bold;
-    cursor:pointer;
+    color:white;font-family:inherit;font-weight:bold;cursor:pointer;
 }}
 .logo{{
-    width:55px;height:55px;border-radius:17px;
-    display:grid;place-items:center;
-    background:linear-gradient(120deg,#8b5cf6,#ec4899);
+    width:55px;height:55px;border-radius:17px;display:grid;
+    place-items:center;background:linear-gradient(120deg,#8b5cf6,#ec4899);
     font-size:25px;font-weight:800;margin-bottom:20px;
 }}
 </style>
@@ -728,12 +510,16 @@ async def dashboard(request: Request):
 
         pending_orders = await s.scalar(
             select(func.count()).select_from(Order)
-            .where(Order.status == "pending")
+            .where(Order.status.in_([
+                "pending",
+                "pending_delivery",
+                "awaiting_service",
+            ]))
         )
 
         active_products = await s.scalar(
             select(func.count()).select_from(Product)
-            .where(Product.is_active == True)
+            .where(Product.is_active.is_(True))
         )
 
         vault = await s.get(GemVault, 1)
@@ -748,12 +534,18 @@ async def dashboard(request: Request):
     rows = ""
 
     for order in recent_orders:
+        amount = (
+            f"💎 {money(order.amount_gem)}"
+            if order.product_type == "vpn"
+            else f"{money(order.amount_toman)} تومان"
+        )
+
         rows += f"""
         <tr>
             <td>#{order.id}</td>
             <td>{safe(order.telegram_id)}</td>
             <td>{safe(order.product_type)}</td>
-            <td>{money(order.amount_gem)} جم</td>
+            <td>{amount}</td>
             <td>{status_badge(order.status)}</td>
         </tr>
         """
@@ -768,19 +560,16 @@ async def dashboard(request: Request):
             <div class="stat-value">{money(users_count or 0)}</div>
             <div class="stat-label">کل کاربران</div>
         </div>
-
         <div class="stat">
             <div class="stat-icon">💰</div>
             <div class="stat-value">{money(pending_topups or 0)}</div>
             <div class="stat-label">شارژهای در انتظار</div>
         </div>
-
         <div class="stat">
             <div class="stat-icon">🧾</div>
             <div class="stat-value">{money(pending_orders or 0)}</div>
             <div class="stat-label">سفارش‌های در انتظار</div>
         </div>
-
         <div class="stat">
             <div class="stat-icon">💎</div>
             <div class="stat-value">{money(vault_balance)}</div>
@@ -813,7 +602,7 @@ async def dashboard(request: Request):
                     <th>شماره</th>
                     <th>شناسه تلگرام</th>
                     <th>نوع محصول</th>
-                    <th>مبلغ جم</th>
+                    <th>مبلغ</th>
                     <th>وضعیت</th>
                 </tr>
             </thead>
@@ -838,9 +627,7 @@ async def products_page(request: Request):
 
     async with Session() as s:
         products = (
-            await s.execute(
-                select(Product).order_by(desc(Product.id))
-            )
+            await s.execute(select(Product).order_by(desc(Product.id)))
         ).scalars().all()
 
     rows = ""
@@ -854,19 +641,17 @@ async def products_page(request: Request):
             <td>#{p.id}</td>
             <td>{safe(p.name)}</td>
             <td>{safe(p.product_type)}</td>
-            <td>{money(p.price_gem)} جم</td>
+            <td>{price_display(p)}</td>
             <td>{money(p.price_toman)} تومان</td>
             <td>{active_text}</td>
             <td>
                 <div class="actions">
                     <a class="btn small" href="/products/{p.id}/edit">✏️ ویرایش</a>
-
                     <form method="post" action="/products/{p.id}/toggle">
                         <button class="btn small yellow" type="submit">{toggle_text}</button>
                     </form>
-
                     <form method="post" action="/products/{p.id}/delete"
-                        onsubmit="return confirm('محصول حذف شود؟')">
+                      onsubmit="return confirm('محصول حذف شود؟')">
                         <button class="btn small red" type="submit">حذف</button>
                     </form>
                 </div>
@@ -877,9 +662,13 @@ async def products_page(request: Request):
     if not rows:
         rows = '<tr><td colspan="7" class="empty">هنوز محصولی ثبت نشده است.</td></tr>'
 
-    content = f"""
+    content = """
     <div class="panel">
         <h2>افزودن محصول جدید</h2>
+        <p class="muted">
+            برای VPN هر دو قیمت تومان و جم را وارد کن؛ مشتری فقط قیمت جم را می‌بیند و با جم پرداخت می‌کند.
+            تلگرام پرمیوم با پرداخت تومانی و ارسال رسید ثبت می‌شود.
+        </p>
 
         <form method="post" action="/products/add">
             <div class="form-grid">
@@ -887,7 +676,6 @@ async def products_page(request: Request):
                     <label>نام محصول</label>
                     <input name="name" required placeholder="مثلاً VPN یک ماهه">
                 </div>
-
                 <div>
                     <label>نوع محصول</label>
                     <select name="product_type" required>
@@ -895,21 +683,20 @@ async def products_page(request: Request):
                         <option value="premium">Telegram Premium</option>
                     </select>
                 </div>
-
                 <div>
-                    <label>قیمت به جم</label>
+                    <label>قیمت به جم (برای VPN)</label>
                     <input name="price_gem" type="number" min="0" value="0">
+                    <small class="muted">مثلاً 7؛ در فروشگاه با 💎 نمایش داده می‌شود.</small>
                 </div>
-
                 <div>
                     <label>قیمت به تومان</label>
                     <input name="price_toman" type="number" min="0" value="0">
+                    <small class="muted">برای VPN قیمت مرجع و برای پرمیوم مبلغ پرداخت است.</small>
                 </div>
             </div>
 
             <label>توضیحات محصول</label>
             <textarea name="description" rows="3" placeholder="توضیحات محصول..."></textarea>
-
             <button class="btn" type="submit">➕ افزودن محصول</button>
         </form>
     </div>
@@ -920,22 +707,28 @@ async def products_page(request: Request):
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th>
-                    <th>نام</th>
-                    <th>نوع</th>
-                    <th>قیمت جم</th>
-                    <th>قیمت تومان</th>
-                    <th>وضعیت</th>
-                    <th>عملیات</th>
+                    <th>شناسه</th><th>نام</th><th>نوع</th>
+                    <th>قیمت فروش</th><th>قیمت تومان</th>
+                    <th>وضعیت</th><th>عملیات</th>
                 </tr>
             </thead>
-            <tbody>{rows}</tbody>
+            <tbody>""" + rows + """</tbody>
         </table>
         </div>
     </div>
     """
 
     return page_layout(content, "products", "مدیریت محصولات")
+
+
+def valid_product_prices(product_type, price_gem, price_toman):
+    if product_type == "vpn":
+        return price_gem > 0 and price_toman >= 0
+
+    if product_type == "premium":
+        return price_toman > 0 and price_gem == 0
+
+    return False
 
 
 @app.post("/products/add")
@@ -951,24 +744,24 @@ async def add_product(
     if check:
         return check
 
-    if product_type not in ("vpn", "premium"):
+    name = name.strip()
+
+    if not name or price_gem < 0 or price_toman < 0:
         return redirect("/products")
 
-    if price_gem < 0 or price_toman < 0:
+    if not valid_product_prices(product_type, price_gem, price_toman):
         return redirect("/products")
 
     async with Session() as s:
         async with s.begin():
-            s.add(
-                Product(
-                    name=name.strip(),
-                    product_type=product_type,
-                    description=description.strip(),
-                    price_gem=price_gem,
-                    price_toman=price_toman,
-                    is_active=True,
-                )
-            )
+            s.add(Product(
+                name=name,
+                product_type=product_type,
+                description=description.strip(),
+                price_gem=price_gem,
+                price_toman=price_toman,
+                is_active=True,
+            ))
 
     return redirect("/products")
 
@@ -988,7 +781,6 @@ async def edit_product_page(request: Request, product_id: int):
     content = f"""
     <div class="panel">
         <h2>ویرایش محصول #{product.id}</h2>
-
         <form method="post" action="/products/{product.id}/edit">
             <label>نام محصول</label>
             <input name="name" value="{safe(product.name)}" required>
@@ -1001,10 +793,9 @@ async def edit_product_page(request: Request, product_id: int):
 
             <div class="form-grid">
                 <div>
-                    <label>قیمت جم</label>
+                    <label>قیمت جم (برای VPN)</label>
                     <input name="price_gem" type="number" min="0" value="{product.price_gem}">
                 </div>
-
                 <div>
                     <label>قیمت تومان</label>
                     <input name="price_toman" type="number" min="0" value="{product.price_toman}">
@@ -1039,10 +830,12 @@ async def edit_product(
     if check:
         return check
 
-    if product_type not in ("vpn", "premium"):
+    name = name.strip()
+
+    if not name or price_gem < 0 or price_toman < 0:
         return redirect("/products")
 
-    if price_gem < 0 or price_toman < 0:
+    if not valid_product_prices(product_type, price_gem, price_toman):
         return redirect("/products")
 
     async with Session() as s:
@@ -1050,7 +843,7 @@ async def edit_product(
             product = await s.get(Product, product_id)
 
             if product:
-                product.name = name.strip()
+                product.name = name
                 product.product_type = product_type
                 product.price_gem = price_gem
                 product.price_toman = price_toman
@@ -1068,7 +861,6 @@ async def toggle_product(request: Request, product_id: int):
     async with Session() as s:
         async with s.begin():
             product = await s.get(Product, product_id)
-
             if product:
                 product.is_active = not product.is_active
 
@@ -1086,7 +878,17 @@ async def delete_product(request: Request, product_id: int):
             product = await s.get(Product, product_id)
 
             if product:
-                await s.delete(product)
+                existing_order = await s.scalar(
+                    select(Order.id)
+                    .where(Order.product_id == product_id)
+                    .limit(1)
+                )
+
+                if existing_order:
+                    # حفظ سوابق سفارش‌ها؛ محصول فقط غیرفعال می‌شود.
+                    product.is_active = False
+                else:
+                    await s.delete(product)
 
     return redirect("/products")
 
@@ -1103,7 +905,6 @@ async def vault_page(request: Request):
 
     async with Session() as s:
         vault = await s.get(GemVault, 1)
-
         ledger_rows = (
             await s.execute(
                 select(GemLedger)
@@ -1113,11 +914,11 @@ async def vault_page(request: Request):
         ).scalars().all()
 
     balance = vault.balance if vault else 0
-
     rows = ""
 
     for item in ledger_rows:
         amount_text = f"{'+' if item.amount > 0 else ''}{money(item.amount)}"
+
         rows += f"""
         <tr>
             <td>#{item.id}</td>
@@ -1143,15 +944,12 @@ async def vault_page(request: Request):
 
     <div class="panel">
         <h2>افزودن موجودی به خزانه</h2>
-        <p class="muted">این بخش برای ثبت موجودی اولیه یا افزایش دستی خزانه است.</p>
-
+        <p class="muted">برای ثبت موجودی اولیه یا افزایش دستی خزانه.</p>
         <form method="post" action="/vault/add">
             <label>مقدار جم</label>
-            <input name="amount" type="number" min="1" required placeholder="مثلاً 50000">
-
+            <input name="amount" type="number" min="1" required>
             <label>توضیحات</label>
             <input name="description" placeholder="توضیح تراکنش">
-
             <button class="btn" type="submit">➕ افزایش موجودی خزانه</button>
         </form>
     </div>
@@ -1162,12 +960,8 @@ async def vault_page(request: Request):
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th>
-                    <th>نوع تراکنش</th>
-                    <th>مقدار</th>
-                    <th>موجودی پس از تراکنش</th>
-                    <th>توضیحات</th>
-                    <th>تاریخ</th>
+                    <th>شناسه</th><th>نوع تراکنش</th><th>مقدار</th>
+                    <th>موجودی پس از تراکنش</th><th>توضیحات</th><th>تاریخ</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -1203,14 +997,12 @@ async def add_vault_balance(
 
             vault.balance += amount
 
-            s.add(
-                GemLedger(
-                    amount=amount,
-                    transaction_type="admin_add",
-                    balance_after=vault.balance,
-                    description=description.strip() or "افزایش دستی خزانه",
-                )
-            )
+            s.add(GemLedger(
+                amount=amount,
+                transaction_type="admin_add",
+                balance_after=vault.balance,
+                description=description.strip() or "افزایش دستی خزانه",
+            ))
 
     return redirect("/vault")
 
@@ -1228,7 +1020,9 @@ async def topups_page(request: Request):
     async with Session() as s:
         topups = (
             await s.execute(
-                select(GemTopup).order_by(desc(GemTopup.created_at)).limit(200)
+                select(GemTopup)
+                .order_by(desc(GemTopup.created_at))
+                .limit(200)
             )
         ).scalars().all()
 
@@ -1241,27 +1035,23 @@ async def topups_page(request: Request):
             actions = f"""
             <div class="actions">
                 <form method="post" action="/topups/{t.id}/approve"
-                    onsubmit="return confirm('شارژ تأیید و جم به کیف پول کاربر اضافه شود؟')">
+                  onsubmit="return confirm('شارژ تأیید شود؟')">
                     <button class="btn small green" type="submit">تأیید</button>
                 </form>
-
                 <form method="post" action="/topups/{t.id}/reject"
-                    onsubmit="return confirm('این شارژ رد شود؟')">
+                  onsubmit="return confirm('این شارژ رد شود؟')">
                     <button class="btn small red" type="submit">رد</button>
                 </form>
             </div>
             """
 
-        receipt = "ندارد"
-
-        if t.receipt_file_id:
-            receipt = "ثبت شده"
+        receipt = "ثبت شده" if t.receipt_file_id else "ندارد"
 
         rows += f"""
         <tr>
             <td>#{t.id}</td>
             <td>{safe(t.telegram_id)}</td>
-            <td>{money(t.amount_gem)} جم</td>
+            <td>💎 {money(t.amount_gem)}</td>
             <td>{money(t.amount_toman)} تومان</td>
             <td>{receipt}</td>
             <td>{status_badge(t.status)}</td>
@@ -1276,18 +1066,12 @@ async def topups_page(request: Request):
     <div class="panel">
         <h2>درخواست‌های شارژ جم</h2>
         <p class="muted">با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.</p>
-
         <div class="table-wrap">
         <table>
             <thead>
                 <tr>
-                    <th>شناسه</th>
-                    <th>شناسه تلگرام</th>
-                    <th>مقدار جم</th>
-                    <th>مبلغ پرداختی</th>
-                    <th>رسید</th>
-                    <th>وضعیت</th>
-                    <th>عملیات</th>
+                    <th>شناسه</th><th>شناسه تلگرام</th><th>مقدار جم</th>
+                    <th>مبلغ پرداختی</th><th>رسید</th><th>وضعیت</th><th>عملیات</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -1308,9 +1092,7 @@ async def approve_topup(request: Request, topup_id: int):
     async with Session() as s:
         async with s.begin():
             topup = await s.get(
-                GemTopup,
-                topup_id,
-                with_for_update=True,
+                GemTopup, topup_id, with_for_update=True
             )
 
             if (
@@ -1321,9 +1103,7 @@ async def approve_topup(request: Request, topup_id: int):
                 return redirect("/topups")
 
             vault = await s.get(
-                GemVault,
-                1,
-                with_for_update=True,
+                GemVault, 1, with_for_update=True
             )
 
             if vault is None or vault.balance < topup.amount_gem:
@@ -1334,7 +1114,6 @@ async def approve_topup(request: Request, topup_id: int):
                 .where(User.telegram_id == topup.telegram_id)
                 .with_for_update()
             )
-
             user = user_result.scalar_one_or_none()
 
             if user is None:
@@ -1344,14 +1123,25 @@ async def approve_topup(request: Request, topup_id: int):
             user.gem_balance += topup.amount_gem
             topup.status = "approved"
 
-            s.add(
-                GemLedger(
-                    amount=-topup.amount_gem,
-                    transaction_type="topup_approved",
-                    balance_after=vault.balance,
-                    description=f"تأیید شارژ کاربر {topup.telegram_id}",
-                )
-            )
+            # ثبت کاهش موجودی خزانه
+            s.add(GemLedger(
+                telegram_id=None,
+                amount=-topup.amount_gem,
+                transaction_type="topup_approved",
+                balance_after=vault.balance,
+                description=f"شارژ کیف پول کاربر {topup.telegram_id}",
+                reference_id=topup.id,
+            ))
+
+            # ثبت افزایش موجودی کیف پول کاربر
+            s.add(GemLedger(
+                telegram_id=topup.telegram_id,
+                amount=topup.amount_gem,
+                transaction_type="topup_credit",
+                balance_after=user.gem_balance,
+                description=f"شارژ کیف پول؛ درخواست #{topup.id}",
+                reference_id=topup.id,
+            ))
 
     return redirect("/topups")
 
@@ -1365,9 +1155,7 @@ async def reject_topup(request: Request, topup_id: int):
     async with Session() as s:
         async with s.begin():
             topup = await s.get(
-                GemTopup,
-                topup_id,
-                with_for_update=True,
+                GemTopup, topup_id, with_for_update=True
             )
 
             if topup and topup.status == "pending":
@@ -1389,29 +1177,33 @@ async def orders_page(request: Request):
     async with Session() as s:
         orders = (
             await s.execute(
-                select(Order).order_by(desc(Order.created_at)).limit(200)
+                select(Order)
+                .order_by(desc(Order.created_at))
+                .limit(200)
             )
         ).scalars().all()
 
     rows = ""
 
     for order in orders:
+        if order.product_type == "vpn":
+            amount = f"💎 {money(order.amount_gem)}"
+        else:
+            amount = f"{money(order.amount_toman)} تومان"
+
         rows += f"""
         <tr>
             <td>#{order.id}</td>
             <td>{safe(order.telegram_id)}</td>
             <td>{safe(order.product_type)}</td>
-            <td>{money(order.amount_gem)} جم</td>
-            <td>{money(order.amount_toman)} تومان</td>
+            <td>{amount}</td>
             <td>{status_badge(order.status)}</td>
-            <td>
-                <a class="btn small" href="/orders/{order.id}">مشاهده و ویرایش</a>
-            </td>
+            <td><a class="btn small" href="/orders/{order.id}">مشاهده و مدیریت</a></td>
         </tr>
         """
 
     if not rows:
-        rows = '<tr><td colspan="7" class="empty">سفارشی وجود ندارد.</td></tr>'
+        rows = '<tr><td colspan="6" class="empty">سفارشی وجود ندارد.</td></tr>'
 
     content = f"""
     <div class="panel">
@@ -1420,13 +1212,8 @@ async def orders_page(request: Request):
         <table>
             <thead>
                 <tr>
-                    <th>شماره</th>
-                    <th>شناسه تلگرام</th>
-                    <th>نوع محصول</th>
-                    <th>مبلغ جم</th>
-                    <th>مبلغ تومان</th>
-                    <th>وضعیت</th>
-                    <th>جزئیات</th>
+                    <th>شماره</th><th>شناسه تلگرام</th><th>نوع محصول</th>
+                    <th>مبلغ پرداختی</th><th>وضعیت</th><th>جزئیات</th>
                 </tr>
             </thead>
             <tbody>{rows}</tbody>
@@ -1450,25 +1237,43 @@ async def order_detail(request: Request, order_id: int):
     if not order:
         return redirect("/orders")
 
+    amount_html = (
+        f"💎 {money(order.amount_gem)}"
+        if order.product_type == "vpn"
+        else f"{money(order.amount_toman)} تومان"
+    )
+
+    statuses = [
+        ("pending", "در انتظار"),
+        ("pending_delivery", "در انتظار تحویل VPN"),
+        ("awaiting_service", "در انتظار سرویس"),
+        ("approved", "تأیید شده"),
+        ("completed", "تکمیل شده"),
+        ("rejected", "رد شده"),
+        ("cancelled", "لغو شده"),
+    ]
+
+    options = ""
+
+    for value, label in statuses:
+        selected = "selected" if order.status == value else ""
+        options += f'<option value="{value}" {selected}>{label}</option>'
+
     content = f"""
     <div class="panel">
         <h2>سفارش شماره {order.id}</h2>
 
         <p>شناسه تلگرام: <b>{safe(order.telegram_id)}</b></p>
         <p>نوع محصول: <b>{safe(order.product_type)}</b></p>
-        <p>مبلغ جم: <b>{money(order.amount_gem)}</b></p>
-        <p>مبلغ تومان: <b>{money(order.amount_toman)}</b></p>
+        <p>نام محصول: <b>{safe(order.product_name)}</b></p>
+        <p>مبلغ پرداختی: <b>{amount_html}</b></p>
         <p>وضعیت فعلی: {status_badge(order.status)}</p>
 
-        <form method="post" action="/orders/{order.id}/update">
+        <form method="post" action="/orders/{order.id}/update"
+          onsubmit="return confirm('تغییرات سفارش ذخیره شود؟')">
+
             <label>وضعیت سفارش</label>
-            <select name="status">
-                <option value="pending" {"selected" if order.status == "pending" else ""}>در انتظار</option>
-                <option value="approved" {"selected" if order.status == "approved" else ""}>تأیید شده</option>
-                <option value="completed" {"selected" if order.status == "completed" else ""}>تکمیل شده</option>
-                <option value="rejected" {"selected" if order.status == "rejected" else ""}>رد شده</option>
-                <option value="cancelled" {"selected" if order.status == "cancelled" else ""}>لغو شده</option>
-            </select>
+            <select name="status">{options}</select>
 
             <label>توضیحات / اطلاعات تحویل محصول</label>
             <textarea name="description" rows="6">{safe(order.description)}</textarea>
@@ -1478,6 +1283,11 @@ async def order_detail(request: Request, order_id: int):
                 <a href="/orders" class="btn gray">بازگشت</a>
             </div>
         </form>
+
+        <p class="muted">
+            نکته: با رد یا لغو سفارش VPN، جم پرداختی به کیف پول مشتری برمی‌گردد.
+            این بازپرداخت فقط یک بار انجام می‌شود.
+        </p>
     </div>
     """
 
@@ -1497,6 +1307,8 @@ async def update_order(
 
     allowed_statuses = {
         "pending",
+        "pending_delivery",
+        "awaiting_service",
         "approved",
         "completed",
         "rejected",
@@ -1508,11 +1320,56 @@ async def update_order(
 
     async with Session() as s:
         async with s.begin():
-            order = await s.get(Order, order_id)
+            order = await s.get(
+                Order, order_id, with_for_update=True
+            )
 
-            if order:
-                order.status = status
-                order.description = description.strip()
+            if order is None:
+                return redirect("/orders")
+
+            old_status = order.status
+
+            # سفارش تکمیل‌شده را نمی‌توان از این مسیر رد یا لغو کرد.
+            if old_status == "completed" and status in ("rejected", "cancelled"):
+                return redirect(f"/orders/{order_id}")
+
+            # بازپرداخت فقط هنگام اولین تغییر به rejected/cancelled
+            # و فقط برای سفارش VPN انجام می‌شود.
+            is_first_refund_transition = (
+                old_status not in ("rejected", "cancelled")
+                and status in ("rejected", "cancelled")
+            )
+
+            if (
+                is_first_refund_transition
+                and order.product_type == "vpn"
+                and order.amount_gem > 0
+            ):
+                user_result = await s.execute(
+                    select(User)
+                    .where(User.telegram_id == order.telegram_id)
+                    .with_for_update()
+                )
+                user = user_result.scalar_one_or_none()
+
+                if user is None:
+                    # اگر کاربر وجود نداشته باشد، سفارش را رد نمی‌کنیم
+                    # تا بازپرداخت بدون ثبت انجام نشود.
+                    return redirect(f"/orders/{order_id}")
+
+                user.gem_balance += order.amount_gem
+
+                s.add(GemLedger(
+                    telegram_id=order.telegram_id,
+                    amount=order.amount_gem,
+                    transaction_type="refund",
+                    balance_after=user.gem_balance,
+                    description=f"بازگشت جم سفارش VPN شماره {order.id}",
+                    reference_id=order.id,
+                ))
+
+            order.status = status
+            order.description = description.strip()
 
     return redirect(f"/orders/{order_id}")
 
@@ -1557,7 +1414,7 @@ async def users_page(request: Request, q: str = ""):
             <td>#{user.id}</td>
             <td>{safe(user.telegram_id)}</td>
             <td>{username}</td>
-            <td>{money(user.gem_balance)} جم</td>
+            <td>💎 {money(user.gem_balance)}</td>
         </tr>
         """
 
@@ -1567,7 +1424,6 @@ async def users_page(request: Request, q: str = ""):
     content = f"""
     <div class="panel">
         <h2>جستجوی کاربران</h2>
-
         <form class="search" method="get" action="/users">
             <input name="q" value="{safe(q)}" placeholder="شناسه تلگرام یا نام کاربری">
             <button class="btn" type="submit">جستجو</button>
