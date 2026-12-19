@@ -4,7 +4,7 @@ import asyncio
 import urllib.request
 import urllib.error
 from urllib.parse import quote
-
+from sqlalchemy import select
 from html import escape
 from datetime import datetime, date, time, timezone
 from zoneinfo import ZoneInfo
@@ -1210,10 +1210,23 @@ async def delete_product(
             product = await s.get(Product, product_id)
 
             if product:
-                await s.delete(product)
+                # بررسی وجود سفارش‌های وابسته به محصول
+                result = await s.execute(
+                    select(Order.id)
+                    .where(Order.product_id == product_id)
+                    .limit(1)
+                )
+
+                has_orders = result.scalar_one_or_none() is not None
+
+                if has_orders:
+                    # حفظ سفارش‌های قدیمی و غیرفعال کردن محصول
+                    product.is_active = False
+                else:
+                    # حذف واقعی فقط در صورت نداشتن سفارش
+                    await s.delete(product)
 
     return redirect("/products")
-
 
 # =========================================================
 # سفارش‌ها
