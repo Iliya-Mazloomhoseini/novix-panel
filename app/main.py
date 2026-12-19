@@ -64,6 +64,23 @@ def money(value):
         return "0"
 
 
+def product_details(product):
+    if product.product_type == "stars":
+        return f"{int(product.stars_count or 0):,} استارز"
+    if product.product_type == "premium":
+        months = int(product.duration_months or 0)
+        return f"{months} ماهه" if months else "مدت ثبت نشده"
+    return "—"
+
+
+def product_type_label(product_type):
+    return {
+        "vpn": "🚀 VPN",
+        "stars": "⭐ Telegram Stars",
+        "premium": "👑 Telegram Premium",
+    }.get(product_type, safe(product_type))
+
+
 def redirect(path="/"):
     return RedirectResponse(path, status_code=303)
 
@@ -864,7 +881,8 @@ async def products_page(request: Request):
         <tr>
             <td>#{p.id}</td>
             <td>{safe(p.name)}</td>
-            <td>{safe(p.product_type)}</td>
+            <td>{product_type_label(p.product_type)}</td>
+            <td>{product_details(p)}</td>
             <td>{money(p.price_toman)} تومان</td>
             <td>{active_text}</td>
             <td>
@@ -896,7 +914,7 @@ async def products_page(request: Request):
     if not rows:
         rows = """
         <tr>
-            <td colspan="6" class="empty">
+            <td colspan="7" class="empty">
                 هنوز محصولی ثبت نشده است.
             </td>
         </tr>
@@ -918,6 +936,7 @@ async def products_page(request: Request):
                     <label>نوع محصول</label>
                     <select name="product_type" required>
                         <option value="vpn">VPN</option>
+                        <option value="stars">Telegram Stars</option>
                         <option value="premium">Telegram Premium</option>
                     </select>
                 </div>
@@ -925,6 +944,16 @@ async def products_page(request: Request):
                 <div>
                     <label>قیمت به تومان</label>
                     <input name="price_toman" type="number"
+                        min="0" value="0">
+                </div>
+                <div>
+                    <label>تعداد استارز (فقط برای محصول Stars)</label>
+                    <input name="stars_count" type="number"
+                        min="0" value="0">
+                </div>
+                <div>
+                    <label>مدت پرمیوم به ماه (فقط برای Premium)</label>
+                    <input name="duration_months" type="number"
                         min="0" value="0">
                 </div>
             </div>
@@ -945,6 +974,7 @@ async def products_page(request: Request):
             <th>شناسه</th>
             <th>نام</th>
             <th>نوع</th>
+            <th>مشخصات</th>
             <th>قیمت تومان</th>
             <th>وضعیت</th>
             <th>عملیات</th>
@@ -969,6 +999,8 @@ async def add_product(
     name: str = Form(...),
     product_type: str = Form(...),
     price_toman: int = Form(0),
+    stars_count: int = Form(0),
+    duration_months: int = Form(0),
     description: str = Form(""),
 ):
     check = login_required(request)
@@ -976,8 +1008,12 @@ async def add_product(
         return check
 
     if (
-        product_type not in ("vpn", "premium")
+        product_type not in ("vpn", "stars", "premium")
         or price_toman < 0
+        or stars_count < 0
+        or duration_months < 0
+        or (product_type == "stars" and stars_count <= 0)
+        or (product_type == "premium" and duration_months <= 0)
     ):
         return redirect("/products")
 
@@ -988,6 +1024,8 @@ async def add_product(
                 product_type=product_type,
                 description=description.strip(),
                 price_toman=price_toman,
+                stars_count=stars_count if product_type == "stars" else 0,
+                duration_months=duration_months if product_type == "premium" else 0,
                 is_active=True,
             ))
 
@@ -1026,6 +1064,10 @@ async def edit_product_page(
                     {"selected" if product.product_type == "vpn" else ""}>
                     VPN
                 </option>
+                <option value="stars"
+                    {"selected" if product.product_type == "stars" else ""}>
+                    Telegram Stars
+                </option>
                 <option value="premium"
                     {"selected" if product.product_type == "premium" else ""}>
                     Telegram Premium
@@ -1037,6 +1079,16 @@ async def edit_product_page(
                     <label>قیمت تومان</label>
                     <input name="price_toman" type="number"
                         min="0" value="{product.price_toman}">
+                </div>
+                <div>
+                    <label>تعداد استارز (فقط برای محصول Stars)</label>
+                    <input name="stars_count" type="number"
+                        min="0" value="{product.stars_count or 0}">
+                </div>
+                <div>
+                    <label>مدت پرمیوم به ماه (فقط برای Premium)</label>
+                    <input name="duration_months" type="number"
+                        min="0" value="{product.duration_months or 0}">
                 </div>
             </div>
 
@@ -1065,6 +1117,8 @@ async def edit_product(
     name: str = Form(...),
     product_type: str = Form(...),
     price_toman: int = Form(0),
+    stars_count: int = Form(0),
+    duration_months: int = Form(0),
     description: str = Form(""),
 ):
     check = login_required(request)
@@ -1072,8 +1126,12 @@ async def edit_product(
         return check
 
     if (
-        product_type not in ("vpn", "premium")
+        product_type not in ("vpn", "stars", "premium")
         or price_toman < 0
+        or stars_count < 0
+        or duration_months < 0
+        or (product_type == "stars" and stars_count <= 0)
+        or (product_type == "premium" and duration_months <= 0)
     ):
         return redirect("/products")
 
@@ -1085,6 +1143,8 @@ async def edit_product(
                 product.name = name.strip()
                 product.product_type = product_type
                 product.price_toman = price_toman
+                product.stars_count = stars_count if product_type == "stars" else 0
+                product.duration_months = duration_months if product_type == "premium" else 0
                 product.description = description.strip()
 
     return redirect("/products")

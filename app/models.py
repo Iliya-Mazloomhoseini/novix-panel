@@ -39,8 +39,6 @@ ALL_STATUSES = (
 PRODUCT_TYPES = ("vpn", "stars", "premium")
 
 
-# The tables below must stay identical to the bot's models.
-
 class User(Base):
     __tablename__ = "novix_users"
 
@@ -72,6 +70,12 @@ class Product(Base):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     price_toman: Mapped[int] = mapped_column(
         BigInteger, default=0, nullable=False
+    )
+    stars_count: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    duration_months: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False
@@ -118,7 +122,6 @@ class Order(Base):
         DateTime(timezone=True), nullable=True
     )
 
-    # Panel-only extras (the bot ignores them).
     service_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
