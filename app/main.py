@@ -24,7 +24,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import select, func, desc
 
 from app.db import Session, init_db
-from app.models import User, Order, Product
+from app.models import User, Order, Product, PricingSettings
 
 
 # =========================================================
@@ -62,23 +62,6 @@ def money(value):
         return f"{int(value):,}"
     except (ValueError, TypeError):
         return "0"
-
-
-def product_details(product):
-    if product.product_type == "stars":
-        return f"{int(product.stars_count or 0):,} استارز"
-    if product.product_type == "premium":
-        months = int(product.duration_months or 0)
-        return f"{months} ماهه" if months else "مدت ثبت نشده"
-    return "—"
-
-
-def product_type_label(product_type):
-    return {
-        "vpn": "🚀 VPN",
-        "stars": "⭐ Telegram Stars",
-        "premium": "👑 Telegram Premium",
-    }.get(product_type, safe(product_type))
 
 
 def redirect(path="/"):
@@ -319,6 +302,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
     nav_items = [
         ("/", "dashboard", "داشبورد", "🏠"),
         ("/products", "products", "محصولات", "📦"),
+        ("/pricing", "pricing", "قیمت‌گذاری خودکار", "💹"),
         ("/orders", "orders", "سفارش‌ها", "🧾"),
         ("/users", "users", "کاربران", "👥"),
     ]
@@ -621,11 +605,68 @@ label {{color:#c5c8dc;font-size:13px}}
 # راه‌اندازی دیتابیس
 # =========================================================
 
+def fetch_usd_toman_sync():
+    req = urllib.request.Request(
+        "https://nerkhara.com/api/v1/latest/usd.json",
+        headers={"User-Agent": "No-Vix-Pricing/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    item = data.get("item") or {}
+    price = float(item.get("price") or 0)
+    if item.get("unit") != "IRT" or price <= 0 or item.get("stale") is True:
+        raise ValueError("نرخ دلار API معتبر یا به‌روز نیست")
+    return price, item.get("updated_utc")
+
+
+async def refresh_dynamic_prices():
+    """Fetch one free USD rate every ten minutes; preserve prices on failures."""
+    try:
+        rate, _source_time = await asyncio.to_thread(fetch_usd_toman_sync)
+        async with Session() as session:
+            async with session.begin():
+                settings = await session.get(PricingSettings, 1)
+                if settings is None:
+                    settings = PricingSettings(id=1, margin_percent=0)
+                    session.add(settings)
+                    await session.flush()
+                settings.usd_toman = rate
+                settings.rate_updated_at = datetime.now(timezone.utc)
+                settings.rate_source = "NerkhAra / USD Tehran free market"
+                products = (await session.execute(
+                    select(Product).where(Product.product_type.in_(("stars", "premium")))
+                )).scalars().all()
+                margin = max(0.0, float(settings.margin_percent or 0))
+                for product in products:
+                    supplier = float(product.supplier_price_usd or 0)
+                    telegram = float(product.telegram_price_usd or 0)
+                    # Use the higher available source to avoid selling below either reference.
+                    base_usd = max(supplier, telegram)
+                    if base_usd > 0:
+                        product.price_toman = int(round(base_usd * rate * (1 + margin / 100)))
+    except Exception as exc:
+        # Do not overwrite any stored price when the API fails.
+        print(f"[pricing] refresh failed; keeping previous prices: {exc}")
+
+
+async def pricing_refresh_loop():
+    while True:
+        await refresh_dynamic_prices()
+        await asyncio.sleep(600)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-
-    yield
+    task = asyncio.create_task(pricing_refresh_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(
@@ -881,8 +922,7 @@ async def products_page(request: Request):
         <tr>
             <td>#{p.id}</td>
             <td>{safe(p.name)}</td>
-            <td>{product_type_label(p.product_type)}</td>
-            <td>{product_details(p)}</td>
+            <td>{safe(p.product_type)}</td>
             <td>{money(p.price_toman)} تومان</td>
             <td>{active_text}</td>
             <td>
@@ -914,7 +954,7 @@ async def products_page(request: Request):
     if not rows:
         rows = """
         <tr>
-            <td colspan="7" class="empty">
+            <td colspan="6" class="empty">
                 هنوز محصولی ثبت نشده است.
             </td>
         </tr>
@@ -942,19 +982,17 @@ async def products_page(request: Request):
                 </div>
 
                 <div>
-                    <label>قیمت به تومان</label>
+                    <label>قیمت دستی به تومان (برای VPN)</label>
                     <input name="price_toman" type="number"
                         min="0" value="0">
                 </div>
                 <div>
-                    <label>تعداد استارز (فقط برای محصول Stars)</label>
-                    <input name="stars_count" type="number"
-                        min="0" value="0">
+                    <label>قیمت خرید تأمین‌کننده (دلار)</label>
+                    <input name="supplier_price_usd" type="number" step="0.01" min="0" value="0">
                 </div>
                 <div>
-                    <label>مدت پرمیوم به ماه (فقط برای Premium)</label>
-                    <input name="duration_months" type="number"
-                        min="0" value="0">
+                    <label>قیمت مرجع تلگرام (دلار)</label>
+                    <input name="telegram_price_usd" type="number" step="0.01" min="0" value="0">
                 </div>
             </div>
 
@@ -974,7 +1012,6 @@ async def products_page(request: Request):
             <th>شناسه</th>
             <th>نام</th>
             <th>نوع</th>
-            <th>مشخصات</th>
             <th>قیمت تومان</th>
             <th>وضعیت</th>
             <th>عملیات</th>
@@ -999,9 +1036,9 @@ async def add_product(
     name: str = Form(...),
     product_type: str = Form(...),
     price_toman: int = Form(0),
-    stars_count: int = Form(0),
-    duration_months: int = Form(0),
     description: str = Form(""),
+    supplier_price_usd: float = Form(0),
+    telegram_price_usd: float = Form(0),
 ):
     check = login_required(request)
     if check:
@@ -1010,10 +1047,6 @@ async def add_product(
     if (
         product_type not in ("vpn", "stars", "premium")
         or price_toman < 0
-        or stars_count < 0
-        or duration_months < 0
-        or (product_type == "stars" and stars_count <= 0)
-        or (product_type == "premium" and duration_months <= 0)
     ):
         return redirect("/products")
 
@@ -1024,8 +1057,8 @@ async def add_product(
                 product_type=product_type,
                 description=description.strip(),
                 price_toman=price_toman,
-                stars_count=stars_count if product_type == "stars" else 0,
-                duration_months=duration_months if product_type == "premium" else 0,
+                supplier_price_usd=max(0, supplier_price_usd),
+                telegram_price_usd=max(0, telegram_price_usd),
                 is_active=True,
             ))
 
@@ -1081,14 +1114,12 @@ async def edit_product_page(
                         min="0" value="{product.price_toman}">
                 </div>
                 <div>
-                    <label>تعداد استارز (فقط برای محصول Stars)</label>
-                    <input name="stars_count" type="number"
-                        min="0" value="{product.stars_count or 0}">
+                    <label>قیمت خرید تأمین‌کننده (دلار)</label>
+                    <input name="supplier_price_usd" type="number" step="0.01" min="0" value="{product.supplier_price_usd}">
                 </div>
                 <div>
-                    <label>مدت پرمیوم به ماه (فقط برای Premium)</label>
-                    <input name="duration_months" type="number"
-                        min="0" value="{product.duration_months or 0}">
+                    <label>قیمت مرجع تلگرام (دلار)</label>
+                    <input name="telegram_price_usd" type="number" step="0.01" min="0" value="{product.telegram_price_usd}">
                 </div>
             </div>
 
@@ -1117,9 +1148,9 @@ async def edit_product(
     name: str = Form(...),
     product_type: str = Form(...),
     price_toman: int = Form(0),
-    stars_count: int = Form(0),
-    duration_months: int = Form(0),
     description: str = Form(""),
+    supplier_price_usd: float = Form(0),
+    telegram_price_usd: float = Form(0),
 ):
     check = login_required(request)
     if check:
@@ -1128,10 +1159,6 @@ async def edit_product(
     if (
         product_type not in ("vpn", "stars", "premium")
         or price_toman < 0
-        or stars_count < 0
-        or duration_months < 0
-        or (product_type == "stars" and stars_count <= 0)
-        or (product_type == "premium" and duration_months <= 0)
     ):
         return redirect("/products")
 
@@ -1143,8 +1170,8 @@ async def edit_product(
                 product.name = name.strip()
                 product.product_type = product_type
                 product.price_toman = price_toman
-                product.stars_count = stars_count if product_type == "stars" else 0
-                product.duration_months = duration_months if product_type == "premium" else 0
+                product.supplier_price_usd = max(0, supplier_price_usd)
+                product.telegram_price_usd = max(0, telegram_price_usd)
                 product.description = description.strip()
 
     return redirect("/products")
@@ -1983,3 +2010,79 @@ async def users_page(
         "users",
         "مدیریت کاربران",
     )
+
+# =========================================================
+# تنظیمات قیمت‌گذاری خودکار Stars و Premium
+# =========================================================
+
+@app.get("/pricing", response_class=HTMLResponse)
+async def pricing_page(request: Request):
+    check = login_required(request)
+    if check:
+        return check
+    async with Session() as session:
+        settings = await session.get(PricingSettings, 1)
+        products = (await session.execute(
+            select(Product).where(Product.product_type.in_(("stars", "premium"))).order_by(Product.id)
+        )).scalars().all()
+    margin = float(settings.margin_percent or 0) if settings else 0
+    rate = float(settings.usd_toman or 0) if settings else 0
+    updated = persian_datetime(settings.rate_updated_at) if settings and settings.rate_updated_at else "هنوز دریافت نشده"
+    rows = ""
+    for product in products:
+        rows += f"<tr><td>{safe(product.name)}</td><td>{money(product.supplier_price_usd)} $</td><td>{money(product.telegram_price_usd)} $</td><td>{money(product.price_toman)} تومان</td></tr>"
+    if not rows:
+        rows = '<tr><td colspan="4">برای Stars یا Premium محصولی ثبت نشده است.</td></tr>'
+    content = f"""
+    <div class="panel">
+      <h2>تنظیمات قیمت‌گذاری خودکار</h2>
+      <p>درصد سود را هر زمان تغییر بده. نرخ دلار بازار آزاد به‌صورت رایگان از نرخ‌آرا دریافت می‌شود؛ هر ۱۰ دقیقه یک درخواست.</p>
+      <form method="post" action="/pricing/save">
+        <label>درصد سود روی قیمت پایه</label>
+        <input name="margin_percent" type="number" min="0" max="500" step="0.1" value="{margin}" required>
+        <button class="btn">ذخیره درصد سود</button>
+      </form>
+      <hr>
+      <p><b>نرخ دلار فعلی:</b> {money(rate)} تومان</p>
+      <p><b>آخرین دریافت:</b> {safe(updated)}</p>
+      <p><b>منبع:</b> نرخ‌آرا (NerkhAra) — دلار بازار آزاد تهران</p>
+      <form method="post" action="/pricing/refresh"><button class="btn">به‌روزرسانی همین حالا</button></form>
+      <small>اگر API قطع باشد، قیمت قبلی حفظ می‌شود. VPN تحت تأثیر این سیستم نیست.</small>
+    </div>
+    <div class="panel">
+      <h2>منابع قیمت محصولات</h2>
+      <p>برای هر محصول قیمت دلاری تأمین‌کننده و قیمت مرجع تلگرام را وارد کن. سیستم عدد بزرگ‌تر را مبنا می‌گیرد و درصد سود را اضافه می‌کند.</p>
+      <div class="table-wrap"><table><thead><tr><th>محصول</th><th>تأمین‌کننده</th><th>مرجع تلگرام</th><th>قیمت فروش</th></tr></thead><tbody>{rows}</tbody></table></div>
+      <p>قیمت‌های دلاری را از صفحه افزودن/ویرایش محصول ثبت کن. همه قیمت‌های ربات به تومان نمایش داده می‌شوند.</p>
+    </div>
+    """
+    return page_layout(content, "pricing", "قیمت‌گذاری خودکار")
+
+
+@app.post("/pricing/save")
+async def pricing_save(request: Request, margin_percent: float = Form(...)):
+    check = login_required(request)
+    if check:
+        return check
+    if margin_percent < 0 or margin_percent > 500:
+        return redirect("/pricing")
+    async with Session() as session:
+        async with session.begin():
+            settings = await session.get(PricingSettings, 1)
+            if settings is None:
+                settings = PricingSettings(id=1, margin_percent=margin_percent)
+                session.add(settings)
+            else:
+                settings.margin_percent = margin_percent
+                settings.updated_at = datetime.now(timezone.utc)
+    await refresh_dynamic_prices()
+    return redirect("/pricing")
+
+
+@app.post("/pricing/refresh")
+async def pricing_refresh(request: Request):
+    check = login_required(request)
+    if check:
+        return check
+    await refresh_dynamic_prices()
+    return redirect("/pricing")

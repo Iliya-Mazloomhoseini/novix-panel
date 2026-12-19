@@ -39,6 +39,14 @@ Session = async_sessionmaker(
     expire_on_commit=False,
 )
 
+# Compatibility for obsolete columns left in databases from older releases.
+# Defaults prevent those unused columns from breaking current INSERT statements.
+LEGACY_UNUSED_COLUMNS = (
+    ("novix_users", "gem_balance"),
+    ("novix_products", "price_gem"),
+    ("novix_orders", "amount_gem"),
+)
+
 
 def _update_schema(conn):
     inspector = inspect(conn)
@@ -62,16 +70,23 @@ def _update_schema(conn):
                 f"ADD COLUMN {quote(column.name)} "
                 f"{column.type.compile(dialect=dialect)}"
             )
-
-            if column.server_default is not None:
-                default_value = str(column.server_default.arg)
-                ddl += f" DEFAULT {default_value}"
-
-            if not column.nullable:
-                ddl += " NOT NULL"
-
             logger.info("Schema update: %s", ddl)
             conn.execute(text(ddl))
+
+    if dialect.name in ("postgresql", "mysql", "mariadb"):
+        for table_name, column_name in LEGACY_UNUSED_COLUMNS:
+            if table_name not in existing:
+                continue
+
+            names = {c["name"] for c in inspector.get_columns(table_name)}
+
+            if column_name in names:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {quote(table_name)} "
+                        f"ALTER COLUMN {quote(column_name)} SET DEFAULT 0"
+                    )
+                )
 
 
 async def init_db():

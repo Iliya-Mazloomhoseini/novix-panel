@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Float,
     Integer,
     String,
     Text,
@@ -39,6 +40,8 @@ ALL_STATUSES = (
 PRODUCT_TYPES = ("vpn", "stars", "premium")
 
 
+# The tables below must stay identical to the bot's models.
+
 class User(Base):
     __tablename__ = "novix_users"
 
@@ -71,11 +74,13 @@ class Product(Base):
     price_toman: Mapped[int] = mapped_column(
         BigInteger, default=0, nullable=False
     )
-    stars_count: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
+
+    # Optional USD source prices for automatic Stars/Premium pricing.
+    supplier_price_usd: Mapped[float] = mapped_column(
+        Float, default=0, nullable=False
     )
-    duration_months: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
+    telegram_price_usd: Mapped[float] = mapped_column(
+        Float, default=0, nullable=False
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False
@@ -122,6 +127,7 @@ class Order(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Panel-only extras (the bot ignores them).
     service_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -130,5 +136,21 @@ class Order(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+class PricingSettings(Base):
+    __tablename__ = "novix_pricing_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    margin_percent: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+    usd_toman: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+    rate_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    rate_source: Mapped[str] = mapped_column(
+        String(100), default="NerkhAra", nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
