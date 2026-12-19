@@ -39,9 +39,9 @@ Session = async_sessionmaker(
     expire_on_commit=False,
 )
 
-# Old Gem columns. They are NOT NULL without a default on databases made
-# by the previous version, which would break every INSERT.
-LEGACY_GEM_COLUMNS = (
+# Compatibility for obsolete columns left in databases from older releases.
+# Defaults prevent those unused columns from breaking current INSERT statements.
+LEGACY_UNUSED_COLUMNS = (
     ("novix_users", "gem_balance"),
     ("novix_products", "price_gem"),
     ("novix_orders", "amount_gem"),
@@ -74,7 +74,7 @@ def _update_schema(conn):
             conn.execute(text(ddl))
 
     if dialect.name in ("postgresql", "mysql", "mariadb"):
-        for table_name, column_name in LEGACY_GEM_COLUMNS:
+        for table_name, column_name in LEGACY_UNUSED_COLUMNS:
             if table_name not in existing:
                 continue
 

@@ -1,4 +1,3 @@
-
 import os
 import json
 import asyncio
@@ -25,7 +24,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import select, func, desc
 
 from app.db import Session, init_db
-from app.models import User, GemTopup, Order, Product, GemVault, GemLedger
+from app.models import User, Order, Product
 
 
 # =========================================================
@@ -303,8 +302,6 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
     nav_items = [
         ("/", "dashboard", "داشبورد", "🏠"),
         ("/products", "products", "محصولات", "📦"),
-        ("/vault", "vault", "خزانه جم", "💎"),
-        ("/topups", "topups", "شارژهای جم", "💰"),
         ("/orders", "orders", "سفارش‌ها", "🧾"),
         ("/users", "users", "کاربران", "👥"),
     ]
@@ -611,26 +608,6 @@ label {{color:#c5c8dc;font-size:13px}}
 async def lifespan(app: FastAPI):
     await init_db()
 
-    async with Session() as s:
-        async with s.begin():
-            vault = await s.get(GemVault, 1)
-
-            if vault is None:
-                vault = GemVault(
-                    id=1,
-                    balance=100000,
-                )
-
-                s.add(vault)
-                await s.flush()
-
-                s.add(GemLedger(
-                    amount=100000,
-                    transaction_type="initial",
-                    balance_after=100000,
-                    description="موجودی اولیه خزانه جم",
-                ))
-
     yield
 
 
@@ -752,12 +729,6 @@ async def dashboard(request: Request):
             select(func.count()).select_from(User)
         )
 
-        pending_topups = await s.scalar(
-            select(func.count())
-            .select_from(GemTopup)
-            .where(GemTopup.status == "pending")
-        )
-
         pending_orders = await s.scalar(
             select(func.count())
             .select_from(Order)
@@ -769,8 +740,6 @@ async def dashboard(request: Request):
             .select_from(Product)
             .where(Product.is_active.is_(True))
         )
-
-        vault = await s.get(GemVault, 1)
 
         recent_orders = (
             await s.execute(
@@ -788,7 +757,6 @@ async def dashboard(request: Request):
             <td>#{order.id}</td>
             <td>{safe(order.telegram_id)}</td>
             <td>{safe(order.product_type)}</td>
-            <td>{money(order.amount_gem)} جم</td>
             <td>{status_badge(order.status)}</td>
             <td>
                 <a class="btn small" href="/orders/{order.id}">
@@ -801,7 +769,7 @@ async def dashboard(request: Request):
     if not rows:
         rows = """
         <tr>
-            <td colspan="6" class="empty">
+            <td colspan="5" class="empty">
                 هنوز سفارشی ثبت نشده است.
             </td>
         </tr>
@@ -816,24 +784,11 @@ async def dashboard(request: Request):
         </div>
 
         <div class="stat">
-            <div class="stat-icon">💰</div>
-            <div class="stat-value">{money(pending_topups or 0)}</div>
-            <div class="stat-label">شارژهای در انتظار</div>
-        </div>
-
-        <div class="stat">
             <div class="stat-icon">🧾</div>
             <div class="stat-value">{money(pending_orders or 0)}</div>
             <div class="stat-label">سفارش‌های در انتظار</div>
         </div>
 
-        <div class="stat">
-            <div class="stat-icon">💎</div>
-            <div class="stat-value">
-                {money(vault.balance if vault else 0)}
-            </div>
-            <div class="stat-label">موجودی خزانه جم</div>
-        </div>
     </div>
 
     <div class="panel">
@@ -861,7 +816,6 @@ async def dashboard(request: Request):
             <th>شماره</th>
             <th>شناسه تلگرام</th>
             <th>نوع محصول</th>
-            <th>مبلغ جم</th>
             <th>وضعیت</th>
             <th>جزئیات</th>
         </tr>
@@ -911,7 +865,6 @@ async def products_page(request: Request):
             <td>#{p.id}</td>
             <td>{safe(p.name)}</td>
             <td>{safe(p.product_type)}</td>
-            <td>{money(p.price_gem)} جم</td>
             <td>{money(p.price_toman)} تومان</td>
             <td>{active_text}</td>
             <td>
@@ -943,7 +896,7 @@ async def products_page(request: Request):
     if not rows:
         rows = """
         <tr>
-            <td colspan="7" class="empty">
+            <td colspan="6" class="empty">
                 هنوز محصولی ثبت نشده است.
             </td>
         </tr>
@@ -970,12 +923,6 @@ async def products_page(request: Request):
                 </div>
 
                 <div>
-                    <label>قیمت به جم</label>
-                    <input name="price_gem" type="number"
-                        min="0" value="0">
-                </div>
-
-                <div>
                     <label>قیمت به تومان</label>
                     <input name="price_toman" type="number"
                         min="0" value="0">
@@ -998,7 +945,6 @@ async def products_page(request: Request):
             <th>شناسه</th>
             <th>نام</th>
             <th>نوع</th>
-            <th>قیمت جم</th>
             <th>قیمت تومان</th>
             <th>وضعیت</th>
             <th>عملیات</th>
@@ -1022,7 +968,6 @@ async def add_product(
     request: Request,
     name: str = Form(...),
     product_type: str = Form(...),
-    price_gem: int = Form(0),
     price_toman: int = Form(0),
     description: str = Form(""),
 ):
@@ -1032,7 +977,6 @@ async def add_product(
 
     if (
         product_type not in ("vpn", "premium")
-        or price_gem < 0
         or price_toman < 0
     ):
         return redirect("/products")
@@ -1043,7 +987,6 @@ async def add_product(
                 name=name.strip(),
                 product_type=product_type,
                 description=description.strip(),
-                price_gem=price_gem,
                 price_toman=price_toman,
                 is_active=True,
             ))
@@ -1091,12 +1034,6 @@ async def edit_product_page(
 
             <div class="form-grid">
                 <div>
-                    <label>قیمت جم</label>
-                    <input name="price_gem" type="number"
-                        min="0" value="{product.price_gem}">
-                </div>
-
-                <div>
                     <label>قیمت تومان</label>
                     <input name="price_toman" type="number"
                         min="0" value="{product.price_toman}">
@@ -1127,7 +1064,6 @@ async def edit_product(
     product_id: int,
     name: str = Form(...),
     product_type: str = Form(...),
-    price_gem: int = Form(0),
     price_toman: int = Form(0),
     description: str = Form(""),
 ):
@@ -1137,7 +1073,6 @@ async def edit_product(
 
     if (
         product_type not in ("vpn", "premium")
-        or price_gem < 0
         or price_toman < 0
     ):
         return redirect("/products")
@@ -1149,7 +1084,6 @@ async def edit_product(
             if product:
                 product.name = name.strip()
                 product.product_type = product_type
-                product.price_gem = price_gem
                 product.price_toman = price_toman
                 product.description = description.strip()
 
@@ -1195,337 +1129,6 @@ async def delete_product(
 
 
 # =========================================================
-# خزانه جم
-# =========================================================
-
-@app.get("/vault", response_class=HTMLResponse)
-async def vault_page(request: Request):
-    check = login_required(request)
-    if check:
-        return check
-
-    async with Session() as s:
-        vault = await s.get(GemVault, 1)
-
-        ledger_rows = (
-            await s.execute(
-                select(GemLedger)
-                .order_by(desc(GemLedger.created_at))
-                .limit(50)
-            )
-        ).scalars().all()
-
-    rows = ""
-
-    for item in ledger_rows:
-        amount_text = (
-            f"{'+' if item.amount > 0 else ''}"
-            f"{money(item.amount)}"
-        )
-
-        rows += f"""
-        <tr>
-            <td>#{item.id}</td>
-            <td>{safe(item.transaction_type)}</td>
-            <td>{amount_text} جم</td>
-            <td>{money(item.balance_after)} جم</td>
-            <td>{safe(item.description)}</td>
-            <td>{safe(persian_datetime(item.created_at))}</td>
-        </tr>
-        """
-
-    if not rows:
-        rows = """
-        <tr>
-            <td colspan="6" class="empty">
-                هنوز تراکنشی ثبت نشده است.
-            </td>
-        </tr>
-        """
-
-    content = f"""
-    <div class="stats">
-        <div class="stat">
-            <div class="stat-icon">💎</div>
-            <div class="stat-value">
-                {money(vault.balance if vault else 0)}
-            </div>
-            <div class="stat-label">موجودی فعلی خزانه جم</div>
-        </div>
-    </div>
-
-    <div class="panel">
-        <h2>افزودن موجودی به خزانه</h2>
-        <p class="muted">
-            ثبت موجودی اولیه یا افزایش دستی خزانه
-        </p>
-
-        <form method="post" action="/vault/add">
-            <label>مقدار جم</label>
-            <input name="amount" type="number" min="1" required>
-
-            <label>توضیحات</label>
-            <input name="description">
-
-            <button class="btn">➕ افزایش موجودی خزانه</button>
-        </form>
-    </div>
-
-    <div class="panel">
-        <h2>تاریخچه تراکنش‌های خزانه</h2>
-        <div class="table-wrap">
-        <table>
-        <thead>
-        <tr>
-            <th>شناسه</th>
-            <th>نوع تراکنش</th>
-            <th>مقدار</th>
-            <th>موجودی پس از تراکنش</th>
-            <th>توضیحات</th>
-            <th>تاریخ</th>
-        </tr>
-        </thead>
-        <tbody>{rows}</tbody>
-        </table>
-        </div>
-    </div>
-    """
-
-    return page_layout(
-        content,
-        "vault",
-        "خزانه جم",
-    )
-
-
-@app.post("/vault/add")
-async def add_vault_balance(
-    request: Request,
-    amount: int = Form(...),
-    description: str = Form(""),
-):
-    check = login_required(request)
-    if check:
-        return check
-
-    if amount <= 0:
-        return redirect("/vault")
-
-    async with Session() as s:
-        async with s.begin():
-            vault = await s.get(
-                GemVault,
-                1,
-                with_for_update=True,
-            )
-
-            if vault is None:
-                vault = GemVault(
-                    id=1,
-                    balance=0,
-                )
-                s.add(vault)
-                await s.flush()
-
-            vault.balance += amount
-
-            s.add(GemLedger(
-                amount=amount,
-                transaction_type="admin_add",
-                balance_after=vault.balance,
-                description=(
-                    description.strip()
-                    or "افزایش دستی خزانه"
-                ),
-            ))
-
-    return redirect("/vault")
-
-
-# =========================================================
-# شارژهای جم
-# =========================================================
-
-@app.get("/topups", response_class=HTMLResponse)
-async def topups_page(request: Request):
-    check = login_required(request)
-    if check:
-        return check
-
-    async with Session() as s:
-        topups = (
-            await s.execute(
-                select(GemTopup)
-                .order_by(desc(GemTopup.created_at))
-                .limit(200)
-            )
-        ).scalars().all()
-
-    rows = ""
-
-    for t in topups:
-        actions = ""
-
-        if t.status == "pending":
-            actions = f"""
-            <div class="actions">
-                <form method="post"
-                    action="/topups/{t.id}/approve"
-                    onsubmit="return confirm('شارژ تأیید شود؟')">
-                    <button class="btn small green">تأیید</button>
-                </form>
-
-                <form method="post"
-                    action="/topups/{t.id}/reject"
-                    onsubmit="return confirm('شارژ رد شود؟')">
-                    <button class="btn small red">رد</button>
-                </form>
-            </div>
-            """
-
-        receipt = "ثبت شده" if t.receipt_file_id else "ندارد"
-
-        rows += f"""
-        <tr>
-            <td>#{t.id}</td>
-            <td>{safe(t.telegram_id)}</td>
-            <td>{money(t.amount_gem)} جم</td>
-            <td>{money(t.amount_toman)} تومان</td>
-            <td>{receipt}</td>
-            <td>{status_badge(t.status)}</td>
-            <td>{actions}</td>
-        </tr>
-        """
-
-    if not rows:
-        rows = """
-        <tr>
-            <td colspan="7" class="empty">
-                شارژی ثبت نشده است.
-            </td>
-        </tr>
-        """
-
-    content = f"""
-    <div class="panel">
-        <h2>درخواست‌های شارژ جم</h2>
-        <p class="muted">
-            با تأیید شارژ، موجودی خزانه کم و موجودی کیف پول کاربر زیاد می‌شود.
-        </p>
-
-        <div class="table-wrap">
-        <table>
-        <thead>
-        <tr>
-            <th>شناسه</th>
-            <th>شناسه تلگرام</th>
-            <th>مقدار جم</th>
-            <th>مبلغ پرداختی</th>
-            <th>رسید</th>
-            <th>وضعیت</th>
-            <th>عملیات</th>
-        </tr>
-        </thead>
-        <tbody>{rows}</tbody>
-        </table>
-        </div>
-    </div>
-    """
-
-    return page_layout(
-        content,
-        "topups",
-        "مدیریت شارژهای جم",
-    )
-
-
-@app.post("/topups/{topup_id}/approve")
-async def approve_topup(
-    request: Request,
-    topup_id: int,
-):
-    check = login_required(request)
-    if check:
-        return check
-
-    async with Session() as s:
-        async with s.begin():
-            topup = await s.get(
-                GemTopup,
-                topup_id,
-                with_for_update=True,
-            )
-
-            if (
-                topup is None
-                or topup.status != "pending"
-                or topup.amount_gem <= 0
-            ):
-                return redirect("/topups")
-
-            vault = await s.get(
-                GemVault,
-                1,
-                with_for_update=True,
-            )
-
-            if (
-                vault is None
-                or vault.balance < topup.amount_gem
-            ):
-                return redirect("/topups")
-
-            result = await s.execute(
-                select(User)
-                .where(User.telegram_id == topup.telegram_id)
-                .with_for_update()
-            )
-
-            user = result.scalar_one_or_none()
-
-            if user is None:
-                return redirect("/topups")
-
-            vault.balance -= topup.amount_gem
-            user.gem_balance += topup.amount_gem
-            topup.status = "approved"
-
-            s.add(GemLedger(
-                telegram_id=topup.telegram_id,
-                amount=-topup.amount_gem,
-                transaction_type="topup_approved",
-                balance_after=vault.balance,
-                description=f"تأیید شارژ کاربر {topup.telegram_id}",
-                reference_id=topup.id,
-            ))
-
-    return redirect("/topups")
-
-
-@app.post("/topups/{topup_id}/reject")
-async def reject_topup(
-    request: Request,
-    topup_id: int,
-):
-    check = login_required(request)
-    if check:
-        return check
-
-    async with Session() as s:
-        async with s.begin():
-            topup = await s.get(
-                GemTopup,
-                topup_id,
-                with_for_update=True,
-            )
-
-            if topup and topup.status == "pending":
-                topup.status = "rejected"
-
-    return redirect("/topups")
-
-
-# =========================================================
 # سفارش‌ها
 # =========================================================
 
@@ -1558,7 +1161,6 @@ async def orders_page(request: Request):
             <td>#{order.id}</td>
             <td>{safe(order.telegram_id)}</td>
             <td>{safe(order.product_type)}</td>
-            <td>{money(order.amount_gem)} جم</td>
             <td>{money(order.amount_toman)} تومان</td>
             <td>{safe(persian_datetime(order.created_at))}</td>
             <td>{status_badge(order.status)}</td>
@@ -1574,7 +1176,7 @@ async def orders_page(request: Request):
     if not rows:
         rows = """
         <tr>
-            <td colspan="9" class="empty">
+            <td colspan="8" class="empty">
                 سفارشی وجود ندارد.
             </td>
         </tr>
@@ -1590,7 +1192,6 @@ async def orders_page(request: Request):
             <th>شماره</th>
             <th>شناسه تلگرام</th>
             <th>نوع محصول</th>
-            <th>مبلغ جم</th>
             <th>مبلغ تومان</th>
             <th>تاریخ ثبت (شمسی)</th>
             <th>وضعیت</th>
@@ -1895,10 +1496,6 @@ async def order_detail(
 
         <p>نام محصول:
             <b>{safe(order.product_name)}</b>
-        </p>
-
-        <p>مبلغ جم:
-            <b>{money(order.amount_gem)}</b>
         </p>
 
         <p>مبلغ تومان:
@@ -2271,14 +1868,13 @@ async def users_page(
             <td>#{user.id}</td>
             <td>{safe(user.telegram_id)}</td>
             <td>{username}</td>
-            <td>{money(user.gem_balance)} جم</td>
         </tr>
         """
 
     if not rows:
         rows = """
         <tr>
-            <td colspan="4" class="empty">
+            <td colspan="3" class="empty">
                 کاربری پیدا نشد.
             </td>
         </tr>
@@ -2314,7 +1910,6 @@ async def users_page(
             <th>شناسه داخلی</th>
             <th>شناسه تلگرام</th>
             <th>نام کاربری</th>
-            <th>موجودی کیف پول</th>
         </tr>
         </thead>
         <tbody>{rows}</tbody>
