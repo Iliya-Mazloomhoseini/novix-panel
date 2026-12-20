@@ -123,6 +123,7 @@ def status_badge(status):
         "rejected": "رد شده",
         "completed": "تکمیل شده",
         "cancelled": "لغو شده",
+        "awaiting_receipt": "در انتظار رسید",
     }
 
     css = status if status in labels else ""
@@ -236,11 +237,6 @@ async def telegram_send_message(chat_id: int, message: str):
 # =========================================================
 
 def telegram_download_file_sync(file_id: str):
-    """
-    فایل فیش را با file_id از تلگرام دریافت می‌کند.
-    توکن ربات فقط در سمت سرور استفاده می‌شود.
-    """
-
     if not BOT_TOKEN:
         raise RuntimeError(
             "توکن ربات در تنظیمات هاست وجود ندارد."
@@ -258,7 +254,6 @@ def telegram_download_file_sync(file_id: str):
             "تلگرام مسیر فایل فیش را برنگرداند."
         )
 
-    # دریافت فایل از سرور تلگرام
     file_url = (
         f"https://api.telegram.org/file/bot{BOT_TOKEN}/"
         f"{file_path}"
@@ -282,7 +277,6 @@ def telegram_download_file_sync(file_id: str):
             f"دانلود فیش از تلگرام ناموفق بود: {exc}"
         ) from exc
 
-    # محدودیت حفاظتی برای جلوگیری از دریافت فایل بسیار بزرگ
     if len(content) > 20 * 1024 * 1024:
         raise RuntimeError(
             "حجم فیش بیشتر از حد مجاز است."
@@ -299,7 +293,7 @@ async def telegram_download_file(file_id: str):
 
 
 # =========================================================
-# قالب اصلی پنل (تم بنفش نئونی NO-VIX)
+# قالب اصلی پنل (تم شیشه‌ای بنفش نئونی NO-VIX)
 # =========================================================
 
 def page_layout(content, active="dashboard", title="پنل مدیریت"):
@@ -328,6 +322,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{safe(title)} | No-Vix</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap');
 
@@ -335,7 +330,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
     --bg-1:#0a0620;
     --bg-2:#1a0b3d;
     --bg-3:#2d1b69;
-    --panel:rgba(30,20,70,.55);
+    --panel:rgba(30,20,70,.45);
     --panel-solid:#1a1035;
     --border:rgba(139,92,246,.25);
     --border-glow:rgba(168,85,247,.5);
@@ -357,8 +352,8 @@ body {{
     margin:0;
     min-height:100vh;
     background:
-        radial-gradient(ellipse at 20% 0%, rgba(124,58,237,.35), transparent 50%),
-        radial-gradient(ellipse at 80% 100%, rgba(236,72,153,.15), transparent 50%),
+        radial-gradient(ellipse at 20% 0%, rgba(124,58,237,.4), transparent 50%),
+        radial-gradient(ellipse at 80% 100%, rgba(236,72,153,.18), transparent 50%),
         linear-gradient(160deg, #0a0620 0%, #150a35 40%, #1a0b3d 100%);
     color:var(--text);
     font-family:'Vazirmatn',sans-serif;
@@ -369,10 +364,10 @@ body::before {{
     content:'';
     position:fixed;
     bottom:0; left:0; right:0;
-    height:45vh;
+    height:50vh;
     background:
-        linear-gradient(to top, rgba(88,28,135,.6) 0%, transparent 100%),
-        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 400'%3E%3Cpath fill='%231a0b3d' fill-opacity='0.8' d='M0,200 L200,100 L400,180 L600,80 L800,160 L1000,60 L1200,140 L1440,40 L1440,400 L0,400 Z'/%3E%3Cpath fill='%232d1b69' fill-opacity='0.5' d='M0,280 L300,180 L600,260 L900,160 L1200,240 L1440,180 L1440,400 L0,400 Z'/%3E%3C/svg%3E") no-repeat bottom;
+        linear-gradient(to top, rgba(88,28,135,.65) 0%, transparent 100%),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 400'%3E%3Cpath fill='%231a0b3d' fill-opacity='0.85' d='M0,200 L200,100 L400,180 L600,80 L800,160 L1000,60 L1200,140 L1440,40 L1440,400 L0,400 Z'/%3E%3Cpath fill='%232d1b69' fill-opacity='0.55' d='M0,280 L300,180 L600,260 L900,160 L1200,240 L1440,180 L1440,400 L0,400 Z'/%3E%3C/svg%3E") no-repeat bottom;
     background-size:cover;
     z-index:0;
     pointer-events:none;
@@ -383,6 +378,7 @@ button,input,select,textarea {{font-family:inherit}}
 
 .app {{display:flex;min-height:100vh;position:relative;z-index:1}}
 
+/* ===== سایدبار شیشه‌ای ===== */
 .sidebar {{
     width:260px;
     background:linear-gradient(180deg, rgba(30,20,70,.75), rgba(15,8,40,.85));
@@ -575,6 +571,157 @@ button,input,select,textarea {{font-family:inherit}}
 .stat:nth-child(3) .stat-icon {{background:rgba(251,191,36,.15);border-color:rgba(251,191,36,.4)}}
 .stat:nth-child(4) .stat-icon {{background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.4)}}
 
+/* ===== کارت‌های سفارش ===== */
+.order-cards {{
+    display:grid;
+    grid-template-columns:repeat(auto-fill, minmax(320px, 1fr));
+    gap:16px;
+}}
+
+.order-card {{
+    background:linear-gradient(145deg, rgba(45,27,105,.65), rgba(26,11,61,.8));
+    backdrop-filter:blur(15px);
+    -webkit-backdrop-filter:blur(15px);
+    border:1px solid var(--border);
+    border-radius:18px;
+    padding:18px;
+    position:relative;
+    overflow:hidden;
+    transition:transform .25s, box-shadow .25s, border-color .25s;
+}}
+
+.order-card:hover {{
+    transform:translateY(-4px);
+    box-shadow:0 15px 45px rgba(139,92,246,.35);
+    border-color:rgba(168,85,247,.5);
+}}
+
+.order-card::before {{
+    content:'';
+    position:absolute;
+    top:0;right:0;
+    width:120px;height:120px;
+    border-radius:50%;
+    background:radial-gradient(circle, rgba(168,85,247,.2), transparent 70%);
+    pointer-events:none;
+}}
+
+.order-card-head {{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    margin-bottom:14px;
+    padding-bottom:12px;
+    border-bottom:1px solid rgba(139,92,246,.15);
+}}
+
+.order-id {{
+    font-size:16px;
+    font-weight:800;
+    color:#fff;
+}}
+
+.order-type-icon {{
+    width:40px;height:40px;
+    border-radius:12px;
+    display:grid;place-items:center;
+    font-size:18px;
+    background:rgba(168,85,247,.15);
+    border:1px solid rgba(168,85,247,.3);
+}}
+
+.order-row {{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    padding:7px 0;
+    font-size:13px;
+}}
+
+.order-row .label {{color:var(--muted)}}
+.order-row .value {{color:#e8e0ff;font-weight:600}}
+
+.order-amount {{
+    font-size:20px;
+    font-weight:900;
+    background:linear-gradient(135deg, #fff, #c4b5fd);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+}}
+
+.order-card-foot {{
+    margin-top:14px;
+    padding-top:12px;
+    border-top:1px solid rgba(139,92,246,.15);
+    display:flex;
+    gap:8px;
+    flex-wrap:wrap;
+}}
+
+/* ===== نمودارها ===== */
+.charts-grid {{
+    display:grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap:20px;
+    margin-bottom:20px;
+}}
+
+.chart-box {{
+    background:var(--panel);
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+    border:1px solid var(--border);
+    border-radius:18px;
+    padding:24px;
+    box-shadow:0 8px 40px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.05);
+    position:relative;
+    overflow:hidden;
+}}
+
+.chart-box::before {{
+    content:'';
+    position:absolute;
+    top:0;left:0;right:0;
+    height:1px;
+    background:linear-gradient(90deg, transparent, rgba(168,85,247,.6), transparent);
+}}
+
+.chart-box h2 {{
+    font-size:17px;
+    margin:0 0 18px;
+    color:#e9d5ff;
+}}
+
+.chart-container {{
+    position:relative;
+    height:260px;
+}}
+
+.donut-legend {{
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    margin-top:16px;
+}}
+
+.legend-row {{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    font-size:13px;
+}}
+
+.legend-dot {{
+    width:10px;height:10px;
+    border-radius:50%;
+    display:inline-block;
+    margin-left:8px;
+}}
+
+.legend-label {{color:var(--muted)}}
+.legend-value {{font-weight:700;color:#fff}}
+
+/* ===== جدول (برای صفحات دیگه) ===== */
 .table-wrap {{overflow-x:auto;border-radius:12px}}
 
 table {{width:100%;border-collapse:collapse;min-width:650px}}
@@ -654,6 +801,7 @@ label {{color:#c4b5fd;font-size:13px;font-weight:500}}
     border:1px solid rgba(139,92,246,.3);
 }}
 .badge.pending {{color:#fbbf24;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.3)}}
+.badge.awaiting_receipt {{color:#a78bfa;background:rgba(139,92,246,.12);border-color:rgba(139,92,246,.3)}}
 .badge.approved,.badge.completed {{color:#4ade80;background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.3)}}
 .badge.rejected,.badge.cancelled {{color:#f87171;background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.3)}}
 
@@ -719,6 +867,10 @@ label {{color:#c4b5fd;font-size:13px;font-weight:500}}
 ::-webkit-scrollbar-thumb {{background:linear-gradient(var(--purple), var(--violet));border-radius:4px}}
 ::-webkit-scrollbar-thumb:hover {{background:var(--pink)}}
 
+@media(max-width:1100px) {{
+    .charts-grid {{grid-template-columns:1fr}}
+}}
+
 @media(max-width:1000px) {{
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }}
@@ -729,12 +881,13 @@ label {{color:#c4b5fd;font-size:13px;font-weight:500}}
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
     .stat {{padding:16px}}
     .stat-value {{font-size:22px}}
-    .panel {{padding:16px}}
+    .panel,.chart-box {{padding:16px}}
     .form-grid {{grid-template-columns:1fr;gap:0}}
     .topbar h1 {{font-size:18px}}
     .topbar {{padding:14px 16px}}
     .mobile-menu {{display:inline-flex}}
     .receipt-frame {{height:500px}}
+    .order-cards {{grid-template-columns:1fr}}
 }}
 </style>
 </head>
@@ -805,7 +958,6 @@ def fetch_usd_toman_sync():
 
 
 async def refresh_dynamic_prices():
-    """Fetch one free USD rate every ten minutes; preserve prices on failures."""
     try:
         rate, _source_time = await asyncio.to_thread(fetch_usd_toman_sync)
         async with Session() as session:
@@ -888,20 +1040,35 @@ def login_html(error=""):
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap');
 *{{box-sizing:border-box}}
 body{{margin:0;min-height:100vh;display:grid;place-items:center;
-background:radial-gradient(circle at 20% 20%,#302052,transparent 35%),#090b16;
+background:
+  radial-gradient(ellipse at 20% 20%,rgba(124,58,237,.4),transparent 40%),
+  radial-gradient(ellipse at 80% 80%,rgba(236,72,153,.2),transparent 40%),
+  linear-gradient(160deg,#0a0620,#150a35);
 font-family:Vazirmatn,sans-serif;color:white;padding:20px}}
-.card{{width:100%;max-width:410px;background:#171b31;border:1px solid #ffffff18;
-padding:30px;border-radius:22px;box-shadow:0 20px 70px #0008}}
-h1{{font-size:23px;margin-top:0}}p{{color:#9ba1bd;font-size:13px}}
-label{{font-size:13px;color:#c5c8dc}}
-input{{width:100%;background:#0c1020;border:1px solid #ffffff20;
-border-radius:11px;padding:13px;margin:8px 0 18px;color:white;font-family:inherit}}
+.card{{width:100%;max-width:410px;
+background:rgba(30,20,70,.55);
+backdrop-filter:blur(20px);
+-webkit-backdrop-filter:blur(20px);
+border:1px solid rgba(139,92,246,.3);
+padding:32px;border-radius:22px;
+box-shadow:0 20px 70px rgba(0,0,0,.6), 0 0 40px rgba(168,85,247,.15)}}
+h1{{font-size:23px;margin-top:0}}p{{color:#a89cc8;font-size:13px}}
+label{{font-size:13px;color:#c4b5fd}}
+input{{width:100%;background:rgba(10,6,32,.7);border:1px solid rgba(139,92,246,.3);
+border-radius:11px;padding:13px;margin:8px 0 18px;color:white;font-family:inherit;
+transition:all .2s}}
+input:focus{{outline:none;border-color:#a855f7;
+box-shadow:0 0 0 3px rgba(168,85,247,.2), 0 0 20px rgba(168,85,247,.15)}}
 button{{width:100%;padding:13px;border:0;border-radius:11px;
-background:linear-gradient(120deg,#8b5cf6,#ec4899);color:white;
-font-family:inherit;font-weight:bold;cursor:pointer}}
+background:linear-gradient(120deg,#a855f7,#ec4899);color:white;
+font-family:inherit;font-weight:bold;cursor:pointer;
+box-shadow:0 4px 15px rgba(168,85,247,.3);transition:all .2s}}
+button:hover{{filter:brightness(1.15);box-shadow:0 6px 25px rgba(168,85,247,.5)}}
 .logo{{width:55px;height:55px;border-radius:17px;display:grid;place-items:center;
-background:linear-gradient(120deg,#8b5cf6,#ec4899);font-size:25px;font-weight:800;margin-bottom:20px}}
-.error{{color:#f87171;background:#3b1725;padding:12px;border-radius:10px;margin-bottom:15px}}
+background:linear-gradient(120deg,#a855f7,#ec4899);font-size:25px;font-weight:800;margin-bottom:20px;
+box-shadow:0 0 25px rgba(168,85,247,.6)}}
+.error{{color:#fca5a5;background:rgba(239,68,68,.12);padding:12px;border-radius:10px;margin-bottom:15px;
+border:1px solid rgba(239,68,68,.3)}}
 </style>
 </head>
 <body>
@@ -993,7 +1160,7 @@ async def logout(request: Request):
 
 
 # =========================================================
-# داشبورد
+# داشبورد (با نمودار و کارت‌های سفارش)
 # =========================================================
 
 @app.get("/", response_class=HTMLResponse)
@@ -1010,7 +1177,7 @@ async def dashboard(request: Request):
         pending_orders = await s.scalar(
             select(func.count())
             .select_from(Order)
-            .where(Order.status == "pending")
+            .where(Order.status.in_(("pending", "awaiting_receipt")))
         )
 
         active_products = await s.scalar(
@@ -1018,6 +1185,52 @@ async def dashboard(request: Request):
             .select_from(Product)
             .where(Product.is_active.is_(True))
         )
+
+        total_orders = await s.scalar(
+            select(func.count()).select_from(Order)
+        )
+
+        completed_orders = await s.scalar(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.status == "completed")
+        )
+
+        rejected_orders = await s.scalar(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.status == "rejected")
+        )
+
+        in_progress = await s.scalar(
+            select(func.count())
+            .select_from(Order)
+            .where(Order.status == "pending")
+        )
+
+        # آمار ۷ روز اخیر برای نمودار خطی
+        daily_stats = []
+        for i in range(6, -1, -1):
+            day_start = datetime.now(TEHRAN).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            ) - timedelta(days=i)
+            day_end = day_start + timedelta(days=1)
+            day_start_utc = day_start.astimezone(timezone.utc)
+            day_end_utc = day_end.astimezone(timezone.utc)
+
+            count = await s.scalar(
+                select(func.count())
+                .select_from(Order)
+                .where(
+                    Order.created_at >= day_start_utc,
+                    Order.created_at < day_end_utc,
+                )
+            )
+
+            daily_stats.append({
+                "label": day_start.strftime("%m/%d"),
+                "count": int(count or 0),
+            })
 
         recent_orders = (
             await s.execute(
@@ -1027,31 +1240,61 @@ async def dashboard(request: Request):
             )
         ).scalars().all()
 
-    rows = ""
+    # کارت‌های سفارش
+    order_cards = ""
 
     for order in recent_orders:
-        rows += f"""
-        <tr>
-            <td>#{order.id}</td>
-            <td>{safe(order.telegram_id)}</td>
-            <td>{safe(order.product_type)}</td>
-            <td>{status_badge(order.status)}</td>
-            <td>
+        type_icon = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}.get(
+            order.product_type, "🛒"
+        )
+
+        order_cards += f"""
+        <div class="order-card">
+            <div class="order-card-head">
+                <div class="order-id">#{order.id}</div>
+                <div class="order-type-icon">{type_icon}</div>
+            </div>
+
+            <div class="order-row">
+                <span class="label">محصول</span>
+                <span class="value">{safe(order.product_name or order.product_type)}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">مبلغ</span>
+                <span class="order-amount">{money(order.amount_toman)}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">وضعیت</span>
+                {status_badge(order.status)}
+            </div>
+
+            <div class="order-row">
+                <span class="label">تاریخ</span>
+                <span class="value">{safe(persian_datetime(order.created_at))}</span>
+            </div>
+
+            <div class="order-card-foot">
                 <a class="btn small" href="/orders/{order.id}">
-                    جزئیات
+                    👁️ جزئیات
                 </a>
-            </td>
-        </tr>
+            </div>
+        </div>
         """
 
-    if not rows:
-        rows = """
-        <tr>
-            <td colspan="5" class="empty">
-                هنوز سفارشی ثبت نشده است.
-            </td>
-        </tr>
+    if not order_cards:
+        order_cards = """
+        <div class="empty" style="grid-column:1/-1">
+            هنوز سفارشی ثبت نشده است.
+        </div>
         """
+
+    # داده‌های نمودارها
+    chart_labels = [d["label"] for d in daily_stats]
+    chart_values = [d["count"] for d in daily_stats]
+    donut_data = [completed_orders, in_progress, rejected_orders]
+    donut_total = sum(donut_data)
 
     content = f"""
     <div class="stats">
@@ -1074,29 +1317,155 @@ async def dashboard(request: Request):
         </div>
 
         <div class="stat">
-            <div class="stat-icon">⚙️</div>
-            <div class="stat-value">فعال</div>
-            <div class="stat-label">وضعیت پنل</div>
+            <div class="stat-icon">💰</div>
+            <div class="stat-value">{money(total_orders or 0)}</div>
+            <div class="stat-label">کل سفارش‌ها</div>
+        </div>
+    </div>
+
+    <div class="charts-grid">
+        <div class="chart-box">
+            <h2>📈 آمار فروش ۷ روز اخیر</h2>
+            <div class="chart-container">
+                <canvas id="salesChart"></canvas>
+            </div>
+        </div>
+
+        <div class="chart-box">
+            <h2>🧾 وضعیت سفارش‌ها</h2>
+            <div class="chart-container" style="height:200px">
+                <canvas id="statusChart"></canvas>
+            </div>
+            <div class="donut-legend">
+                <div class="legend-row">
+                    <span class="legend-label">
+                        <span class="legend-dot" style="background:#34d399"></span>
+                        تکمیل شده
+                    </span>
+                    <span class="legend-value">{completed_orders or 0}</span>
+                </div>
+                <div class="legend-row">
+                    <span class="legend-label">
+                        <span class="legend-dot" style="background:#a855f7"></span>
+                        در حال پردازش
+                    </span>
+                    <span class="legend-value">{in_progress or 0}</span>
+                </div>
+                <div class="legend-row">
+                    <span class="legend-label">
+                        <span class="legend-dot" style="background:#f87171"></span>
+                        رد شده
+                    </span>
+                    <span class="legend-value">{rejected_orders or 0}</span>
+                </div>
+            </div>
         </div>
     </div>
 
     <div class="panel">
-        <h2>آخرین سفارش‌ها</h2>
-        <div class="table-wrap">
-        <table>
-        <thead>
-        <tr>
-            <th>شماره</th>
-            <th>شناسه تلگرام</th>
-            <th>نوع محصول</th>
-            <th>وضعیت</th>
-            <th>جزئیات</th>
-        </tr>
-        </thead>
-        <tbody>{rows}</tbody>
-        </table>
+        <h2>🧾 آخرین سفارش‌ها</h2>
+        <div class="order-cards">
+            {order_cards}
         </div>
     </div>
+
+    <script>
+    // نمودار خطی
+    const salesCtx = document.getElementById('salesChart').getContext('2d');
+    const salesGradient = salesCtx.createLinearGradient(0, 0, 0, 260);
+    salesGradient.addColorStop(0, 'rgba(168, 85, 247, 0.4)');
+    salesGradient.addColorStop(1, 'rgba(168, 85, 247, 0.02)');
+
+    new Chart(salesCtx, {{
+        type: 'line',
+        data: {{
+            labels: {json.dumps(chart_labels)},
+            datasets: [{{
+                label: 'تعداد سفارش',
+                data: {json.dumps(chart_values)},
+                borderColor: '#a855f7',
+                backgroundColor: salesGradient,
+                borderWidth: 3,
+                tension: 0.4,
+                fill: true,
+                pointBackgroundColor: '#a855f7',
+                pointBorderColor: '#fff',
+                pointBorderWidth: 2,
+                pointRadius: 5,
+                pointHoverRadius: 8,
+            }}]
+        }},
+        options: {{
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {{
+                legend: {{ display: false }},
+                tooltip: {{
+                    backgroundColor: 'rgba(30, 20, 70, 0.95)',
+                    borderColor: 'rgba(168, 85, 247, 0.5)',
+                    borderWidth: 1,
+                    titleColor: '#fff',
+                    bodyColor: '#e9d5ff',
+                    padding: 12,
+                    cornerRadius: 10,
+                    displayColors: false,
+                }}
+            }},
+            scales: {{
+                y: {{
+                    beginAtZero: true,
+                    ticks: {{ color: '#a89cc8', stepSize: 1 }},
+                    grid: {{ color: 'rgba(139, 92, 246, 0.1)' }},
+                    border: {{ display: false }}
+                }},
+                x: {{
+                    ticks: {{ color: '#a89cc8' }},
+                    grid: {{ display: false }},
+                    border: {{ display: false }}
+                }}
+            }}
+        }}
+    }});
+
+    // نمودار دایره‌ای
+    const statusCtx = document.getElementById('statusChart').getContext('2d');
+    const donutData = {json.dumps(donut_data)};
+    const hasData = donutData.reduce((a, b) => a + b, 0) > 0;
+
+    new Chart(statusCtx, {{
+        type: 'doughnut',
+        data: {{
+            labels: ['تکمیل شده', 'در حال پردازش', 'رد شده'],
+            datasets: [{{
+                data: hasData ? donutData : [1, 0, 0],
+                backgroundColor: hasData
+                    ? ['#34d399', '#a855f7', '#f87171']
+                    : ['rgba(139, 92, 246, 0.2)'],
+                borderColor: 'rgba(15, 8, 40, 0.8)',
+                borderWidth: 3,
+                hoverOffset: 8,
+            }}]
+        }},
+        options: {{
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '70%',
+            plugins: {{
+                legend: {{ display: false }},
+                tooltip: {{
+                    enabled: hasData,
+                    backgroundColor: 'rgba(30, 20, 70, 0.95)',
+                    borderColor: 'rgba(168, 85, 247, 0.5)',
+                    borderWidth: 1,
+                    titleColor: '#fff',
+                    bodyColor: '#e9d5ff',
+                    padding: 12,
+                    cornerRadius: 10,
+                }}
+            }}
+        }}
+    }});
+    </script>
     """
 
     return page_layout(
@@ -1441,7 +1810,7 @@ async def delete_product(
     return redirect("/products")
 
 # =========================================================
-# سفارش‌ها
+# سفارش‌ها (به صورت کارت)
 # =========================================================
 
 @app.get("/orders", response_class=HTMLResponse)
@@ -1459,60 +1828,72 @@ async def orders_page(request: Request):
             )
         ).scalars().all()
 
-    rows = ""
+    cards = ""
 
     for order in orders:
-        receipt_label = (
-            "📎 فیش موجود"
-            if order.receipt_file_id
-            else "بدون فیش"
+        type_icon = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}.get(
+            order.product_type, "🛒"
         )
 
-        rows += f"""
-        <tr>
-            <td>#{order.id}</td>
-            <td>{safe(order.telegram_id)}</td>
-            <td>{safe(order.product_type)}</td>
-            <td>{money(order.amount_toman)} تومان</td>
-            <td>{safe(persian_datetime(order.created_at))}</td>
-            <td>{status_badge(order.status)}</td>
-            <td>{receipt_label}</td>
-            <td>
+        receipt_badge = (
+            '<span class="badge completed">📎 فیش موجود</span>'
+            if order.receipt_file_id
+            else '<span class="badge">بدون فیش</span>'
+        )
+
+        cards += f"""
+        <div class="order-card">
+            <div class="order-card-head">
+                <div class="order-id">#{order.id}</div>
+                <div class="order-type-icon">{type_icon}</div>
+            </div>
+
+            <div class="order-row">
+                <span class="label">محصول</span>
+                <span class="value">{safe(order.product_name or order.product_type)}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">مشتری</span>
+                <span class="value" style="direction:ltr">{safe(order.telegram_id)}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">مبلغ</span>
+                <span class="order-amount">{money(order.amount_toman)}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">تاریخ ثبت</span>
+                <span class="value">{safe(persian_datetime(order.created_at))}</span>
+            </div>
+
+            <div class="order-row">
+                <span class="label">وضعیت</span>
+                {status_badge(order.status)}
+            </div>
+
+            <div class="order-row">
+                <span class="label">فیش</span>
+                {receipt_badge}
+            </div>
+
+            <div class="order-card-foot">
                 <a class="btn small" href="/orders/{order.id}">
-                    مشاهده و ویرایش
+                    👁️ مشاهده و ویرایش
                 </a>
-            </td>
-        </tr>
+            </div>
+        </div>
         """
 
-    if not rows:
-        rows = """
-        <tr>
-            <td colspan="8" class="empty">
-                سفارشی وجود ندارد.
-            </td>
-        </tr>
-        """
+    if not cards:
+        cards = '<div class="empty" style="grid-column:1/-1">سفارشی وجود ندارد.</div>'
 
     content = f"""
     <div class="panel">
-        <h2>لیست سفارش‌ها</h2>
-        <div class="table-wrap">
-        <table>
-        <thead>
-        <tr>
-            <th>شماره</th>
-            <th>شناسه تلگرام</th>
-            <th>نوع محصول</th>
-            <th>مبلغ تومان</th>
-            <th>تاریخ ثبت (شمسی)</th>
-            <th>وضعیت</th>
-            <th>فیش</th>
-            <th>جزئیات</th>
-        </tr>
-        </thead>
-        <tbody>{rows}</tbody>
-        </table>
+        <h2>🧾 لیست سفارش‌ها</h2>
+        <div class="order-cards">
+            {cards}
         </div>
     </div>
     """
@@ -1525,7 +1906,7 @@ async def orders_page(request: Request):
 
 
 # =========================================================
-# مشاهده فیش سفارش
+# مشاهده فیش سفارش (دست نزدم - همون قبلی)
 # =========================================================
 
 @app.get("/orders/{order_id}/receipt")
@@ -1586,7 +1967,7 @@ async def view_order_receipt(
 
 
 # =========================================================
-# جزئیات سفارش
+# جزئیات سفارش (دست نزدم - همون قبلی)
 # =========================================================
 
 @app.get("/orders/{order_id}", response_class=HTMLResponse)
@@ -1627,10 +2008,6 @@ async def order_detail(
             f'<div class="notice">'
             f'{safe(success_message)}</div>'
         )
-
-    # -----------------------------------------------------
-    # بخش فیش واریزی
-    # -----------------------------------------------------
 
     if has_receipt:
         receipt_section = f"""
@@ -1679,10 +2056,6 @@ async def order_detail(
             </div>
         </div>
         """
-
-    # -----------------------------------------------------
-    # بخش تحویل VPN
-    # -----------------------------------------------------
 
     if is_vpn:
         started = ""
@@ -1783,10 +2156,6 @@ async def order_detail(
             </p>
         </div>
         """
-
-    # -----------------------------------------------------
-    # اطلاعات سفارش و وضعیت
-    # -----------------------------------------------------
 
     content = f"""
     {notices}
@@ -2323,7 +2692,6 @@ _DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890
 
 
 def calc_stars_total(star_usd, usd_toman, margin_percent, quantity: int) -> int:
-    """(دلار هر استارز × نرخ دلار) × (۱ + درصد سود ÷ ۱۰۰) × تعداد، رو به بالا."""
     total = (
         Decimal(str(star_usd))
         * Decimal(str(usd_toman))
@@ -2411,8 +2779,6 @@ def receipt_channel_text(order, user) -> str:
 
 
 async def post_receipt_channel(order_id: int):
-    """متن رسید (بدون عکس) را فقط یک بار در کانال رسیدها می‌فرستد.
-    هیچ‌وقت جریان اصلی را خراب نمی‌کند."""
     try:
         values = await load_settings()
         chat_id = parse_chat_id(values.get("receipts_channel_id"))
