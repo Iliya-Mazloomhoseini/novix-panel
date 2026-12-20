@@ -1,4 +1,6 @@
+import hmac
 import os
+import re
 import json
 import asyncio
 import urllib.request
@@ -9,6 +11,8 @@ from html import escape
 from datetime import datetime, date, time, timezone
 from zoneinfo import ZoneInfo
 from contextlib import asynccontextmanager
+from decimal import Decimal, ROUND_CEILING
+from time import monotonic
 
 import jdatetime
 from cryptography.fernet import Fernet, InvalidToken
@@ -24,7 +28,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import select, func, desc
 
 from app.db import Session, init_db
-from app.models import User, Order, Product, PricingSettings
+from app.models import AuditLog, User, Order, Product, PricingSettings, Setting
 
 
 # =========================================================
@@ -303,6 +307,7 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
         ("/", "dashboard", "داشبورد", "🏠"),
         ("/products", "products", "محصولات", "📦"),
         ("/pricing", "pricing", "قیمت‌گذاری خودکار", "💹"),
+        ("/settings", "settings", "تنظیمات ربات", "⚙️"),
         ("/orders", "orders", "سفارش‌ها", "🧾"),
         ("/users", "users", "کاربران", "👥"),
     ]
@@ -747,19 +752,59 @@ async def login_page(request: Request):
     return login_html()
 
 
+# حداکثر ۵ تلاش ناموفق در ۱۰ دقیقه برای هر IP؛ بعد از آن ورود قفل می‌شود.
+LOGIN_MAX_FAILS = 5
+LOGIN_WINDOW = 600.0
+_login_fails: dict[str, list[float]] = {}
+
+
+def _client_ip(request: Request) -> str:
+    # هدر X-Forwarded-For فقط وقتی معتبر است که TRUST_PROXY=1 باشد
+    # (پشت پروکسی هاست)، وگرنه قابل جعل است.
+    trust = os.getenv("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes", "on")
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if trust and forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _recent_fails(ip: str) -> list[float]:
+    now = monotonic()
+    fails = [t for t in _login_fails.get(ip, []) if now - t < LOGIN_WINDOW]
+    if fails:
+        _login_fails[ip] = fails
+    else:
+        _login_fails.pop(ip, None)
+    return fails
+
+
 @app.post("/login")
 async def login(
     request: Request,
     username: str = Form(...),
     password: str = Form(...),
 ):
-    if (
-        username == PANEL_USERNAME
-        and password == PANEL_PASSWORD
-    ):
+    ip = _client_ip(request)
+
+    if len(_recent_fails(ip)) >= LOGIN_MAX_FAILS:
+        return login_html(
+            "تلاش‌های ناموفق زیاد بود. ۱۰ دقیقه‌ی دیگر دوباره امتحان کن."
+        )
+
+    user_ok = hmac.compare_digest(
+        username.encode("utf-8"), PANEL_USERNAME.encode("utf-8")
+    )
+    pass_ok = hmac.compare_digest(
+        password.encode("utf-8"), PANEL_PASSWORD.encode("utf-8")
+    )
+
+    if user_ok and pass_ok:
+        _login_fails.pop(ip, None)
         request.session.clear()
         request.session["logged_in"] = True
         return redirect("/")
+
+    _login_fails.setdefault(ip, []).append(monotonic())
 
     return login_html(
         "نام کاربری یا رمز عبور اشتباه است."
@@ -1778,6 +1823,8 @@ async def send_order_config(
             if order:
                 order.status = "completed"
 
+    await post_receipt_channel(order_id)
+
     return redirect(
         f"/orders/{order_id}?success=کانفیگ با موفقیت برای مشتری ارسال شد."
     )
@@ -1905,6 +1952,9 @@ async def update_order(
             if order:
                 order.status = status
                 order.description = description.strip()
+
+    if status == "completed":
+        await post_receipt_channel(order_id)
 
     return redirect("/orders")
 
@@ -2099,3 +2149,339 @@ async def pricing_refresh(request: Request):
         return check
     await refresh_dynamic_prices()
     return redirect("/pricing")
+
+
+# =========================================================
+# تنظیمات ربات: قیمت استارز، لینک‌ها، کانال رسیدها
+# =========================================================
+
+BRAND = os.getenv("BRAND_NAME", "No-Vix")
+LINE = "〰️〰️〰️〰️〰️〰️"
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def calc_stars_total(star_usd, usd_toman, margin_percent, quantity: int) -> int:
+    """(دلار هر استارز × نرخ دلار) × (۱ + درصد سود ÷ ۱۰۰) × تعداد، رو به بالا."""
+    total = (
+        Decimal(str(star_usd))
+        * Decimal(str(usd_toman))
+        * (Decimal(1) + Decimal(str(margin_percent)) / Decimal(100))
+        * quantity
+    )
+    return int(total.to_integral_value(rounding=ROUND_CEILING))
+
+
+def mask_handle(value) -> str:
+    raw = (value or "").strip().lstrip("@")
+    if not raw:
+        return "—"
+    if raw.isdigit():
+        return f"{raw[:2]}***{raw[-2:]}" if len(raw) > 4 else "***"
+    if len(raw) <= 4:
+        return f"@{raw[:1]}***"
+    return f"@{raw[:3]}***{raw[-2:]}"
+
+
+def parse_chat_id(raw):
+    value = (raw or "").strip()
+    if re.fullmatch(r"-?\d{5,20}", value):
+        return int(value)
+    if re.fullmatch(r"@[A-Za-z][A-Za-z0-9_]{4,31}", value):
+        return value
+    return None
+
+
+def link_url(raw):
+    value = (raw or "").strip()
+    if not value:
+        return None
+    if value.startswith("@"):
+        name = value[1:]
+    else:
+        match = re.fullmatch(
+            r"(?:https?://)?(?:t|telegram)\.me/([A-Za-z0-9_+/]{3,64})",
+            value,
+        )
+        name = match.group(1) if match else ""
+    return f"https://t.me/{name}" if name else None
+
+
+async def load_settings() -> dict:
+    async with Session() as s:
+        rows = (await s.execute(select(Setting))).scalars().all()
+    return {row.key: row.value for row in rows}
+
+
+async def save_settings(values: dict):
+    now = datetime.now(timezone.utc)
+    async with Session() as s:
+        async with s.begin():
+            for key, value in values.items():
+                row = await s.get(Setting, key)
+                if row is None:
+                    s.add(Setting(key=key, value=value, updated_at=now))
+                else:
+                    row.value = value
+                    row.updated_at = now
+
+
+def receipt_channel_text(order, user) -> str:
+    if order.recipient:
+        who = mask_handle(order.recipient)
+    elif user and user.username:
+        who = mask_handle(user.username)
+    else:
+        who = f"***{str(order.telegram_id)[-3:]}"
+
+    icons = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}
+    icon = icons.get(order.product_type, "🛒")
+
+    return (
+        f"✅ <b>سفارش #{order.id} تکمیل شد</b>\n"
+        f"{LINE}\n\n"
+        "<blockquote>"
+        f"{icon} محصول: <b>{escape(order.product_name or '')}</b>\n"
+        f"🎯 گیرنده: <code>{escape(who)}</code>\n"
+        f"💰 مبلغ: <b>{int(order.amount_toman or 0):,} تومان</b>"
+        "</blockquote>\n\n"
+        f"🔒 {escape(BRAND)}"
+    )
+
+
+async def post_receipt_channel(order_id: int):
+    """متن رسید (بدون عکس) را فقط یک بار در کانال رسیدها می‌فرستد.
+    هیچ‌وقت جریان اصلی را خراب نمی‌کند."""
+    try:
+        values = await load_settings()
+        chat_id = parse_chat_id(values.get("receipts_channel_id"))
+
+        if chat_id is None:
+            return
+
+        async with Session() as s:
+            async with s.begin():
+                order = await s.get(Order, order_id, with_for_update=True)
+
+                if (
+                    order is None
+                    or order.status != "completed"
+                    or order.channel_posted_at is not None
+                ):
+                    return
+
+                order.channel_posted_at = datetime.now(timezone.utc)
+                user = (await s.execute(
+                    select(User).where(User.telegram_id == order.telegram_id)
+                )).scalar_one_or_none()
+                text = receipt_channel_text(order, user)
+
+        try:
+            await asyncio.to_thread(
+                telegram_api_request_sync,
+                "sendMessage",
+                {
+                    "chat_id": chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                },
+            )
+        except Exception as exc:
+            async with Session() as s:
+                async with s.begin():
+                    order = await s.get(Order, order_id)
+                    if order:
+                        order.channel_posted_at = None
+            print(f"[channel] post failed for order {order_id}: {exc}")
+
+    except Exception as exc:
+        print(f"[channel] unexpected error for order {order_id}: {exc}")
+
+
+def _num(raw: str):
+    try:
+        return float((raw or "").strip().translate(_DIGITS).replace("٫", "."))
+    except ValueError:
+        return None
+
+
+@app.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request):
+    check = login_required(request)
+    if check:
+        return check
+
+    values = await load_settings()
+
+    async with Session() as s:
+        pricing = await s.get(PricingSettings, 1)
+
+    star_usd = _num(values.get("star_usd_price", "")) or 0
+    smin = int(_num(values.get("stars_min", "")) or 50)
+    smax = int(_num(values.get("stars_max", "")) or 1000)
+    rate = float(pricing.usd_toman or 0) if pricing else 0
+    margin = float(pricing.margin_percent or 0) if pricing else 0
+
+    if star_usd > 0 and rate > 0:
+        preview = (
+            f"<p><b>{smin:,} استارز:</b> "
+            f"{calc_stars_total(star_usd, rate, margin, smin):,} تومان</p>"
+            f"<p><b>{smax:,} استارز:</b> "
+            f"{calc_stars_total(star_usd, rate, margin, smax):,} تومان</p>"
+        )
+    else:
+        preview = (
+            "<p>بعد از ثبت قیمت دلاری هر استارز و دریافت نرخ دلار، "
+            "پیش‌نمایش قیمت اینجا نمایش داده می‌شود.</p>"
+        )
+
+    error = request.query_params.get("error", "")
+    success = request.query_params.get("success", "")
+    flash = ""
+    if error:
+        flash = f'<div class="notice error">{safe(error)}</div>'
+    elif success:
+        flash = f'<div class="notice">{safe(success)}</div>'
+
+    content = f"""
+    {flash}
+    <form method="post" action="/settings/save">
+      <div class="panel">
+        <h2>⭐ قیمت و محدوده خرید استارز</h2>
+        <p>قیمت دلاریِ <b>یک</b> استارز را وارد کن. قیمت نهایی این‌طور حساب می‌شود:
+        (دلار هر استارز × نرخ دلار) × (۱ + درصد سود ÷ ۱۰۰) × تعداد.</p>
+        <div class="form-grid">
+          <div>
+            <label>قیمت دلاری هر استارز</label>
+            <input name="star_usd_price" type="number" step="any" min="0"
+                   value="{safe(values.get('star_usd_price', ''))}" required>
+          </div>
+          <div>
+            <label>نرخ دلار فعلی (خودکار)</label>
+            <input value="{money(rate)} تومان" disabled>
+          </div>
+          <div>
+            <label>حداقل تعداد استارز</label>
+            <input name="stars_min" type="number" min="1" value="{smin}" required>
+          </div>
+          <div>
+            <label>حداکثر تعداد استارز</label>
+            <input name="stars_max" type="number" min="1" value="{smax}" required>
+          </div>
+        </div>
+        <p><b>درصد سود فعلی:</b> {margin:g}٪
+           (از صفحه <a href="/pricing">قیمت‌گذاری خودکار</a> تغییر می‌کند)</p>
+        {preview}
+      </div>
+
+      <div class="panel">
+        <h2>🔗 لینک‌ها و کانال‌ها</h2>
+        <div class="form-grid">
+          <div>
+            <label>یوزرنیم پشتیبانی</label>
+            <input name="support_username" dir="ltr" placeholder="@support"
+                   value="{safe(values.get('support_username', ''))}">
+          </div>
+          <div>
+            <label>لینک کانال اخبار و قیمت‌ها</label>
+            <input name="news_channel_link" dir="ltr" placeholder="https://t.me/..."
+                   value="{safe(values.get('news_channel_link', ''))}">
+          </div>
+          <div>
+            <label>لینک کانال رسیدها (برای نمایش به کاربران)</label>
+            <input name="receipts_channel_link" dir="ltr" placeholder="https://t.me/..."
+                   value="{safe(values.get('receipts_channel_link', ''))}">
+          </div>
+          <div>
+            <label>آیدی کانال رسیدها (برای ارسال خودکار)</label>
+            <input name="receipts_channel_id" dir="ltr" placeholder="-1001234567890"
+                   value="{safe(values.get('receipts_channel_id', ''))}">
+          </div>
+        </div>
+        <small>ربات باید در کانال رسیدها ادمین باشد و اجازه‌ی ارسال پیام داشته باشد.
+        اگر آیدی خالی باشد، رسیدی ارسال نمی‌شود.</small>
+        <div class="form-actions">
+          <button class="btn">💾 ذخیره تنظیمات</button>
+        </div>
+      </div>
+    </form>
+    """
+    return page_layout(content, "settings", "تنظیمات ربات")
+
+
+@app.post("/settings/save")
+async def settings_save(
+    request: Request,
+    star_usd_price: str = Form(""),
+    stars_min: str = Form(""),
+    stars_max: str = Form(""),
+    support_username: str = Form(""),
+    news_channel_link: str = Form(""),
+    receipts_channel_link: str = Form(""),
+    receipts_channel_id: str = Form(""),
+):
+    check = login_required(request)
+    if check:
+        return check
+
+    def fail(message: str):
+        return redirect(f"/settings?error={quote(message)}")
+
+    usd = _num(star_usd_price)
+    low = _num(stars_min)
+    high = _num(stars_max)
+
+    if usd is None or not (0 < usd <= 100):
+        return fail("قیمت دلاری هر استارز باید عددی بزرگ‌تر از صفر باشد.")
+
+    if low is None or high is None or low != int(low) or high != int(high):
+        return fail("حداقل و حداکثر باید عدد صحیح باشند.")
+
+    low, high = int(low), int(high)
+
+    if low < 1 or high < low or high > 100000:
+        return fail("محدوده‌ی تعداد معتبر نیست (حداقل ۱ و حداکثر ۱۰۰۰۰۰).")
+
+    support = support_username.strip().lstrip("@")
+    if support and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", support):
+        return fail("یوزرنیم پشتیبانی معتبر نیست.")
+
+    news = receipts = ""
+    if news_channel_link.strip():
+        news = link_url(news_channel_link) or ""
+        if not news:
+            return fail("لینک کانال اخبار باید از t.me باشد.")
+
+    if receipts_channel_link.strip():
+        receipts = link_url(receipts_channel_link) or ""
+        if not receipts:
+            return fail("لینک کانال رسیدها باید از t.me باشد.")
+
+    channel_id = ""
+    if receipts_channel_id.strip():
+        parsed = parse_chat_id(receipts_channel_id)
+        if parsed is None:
+            return fail("آیدی کانال معتبر نیست (مثل -1001234567890).")
+        channel_id = str(parsed)
+
+    await save_settings({
+        "star_usd_price": f"{usd:g}",
+        "stars_min": str(low),
+        "stars_max": str(high),
+        "support_username": support,
+        "news_channel_link": news,
+        "receipts_channel_link": receipts,
+        "receipts_channel_id": channel_id,
+    })
+
+    async with Session() as s:
+        async with s.begin():
+            s.add(AuditLog(
+                actor=PANEL_USERNAME,
+                action="settings_update",
+                target="novix_settings",
+                details=f"star_usd={usd:g}, min={low}, max={high}",
+                ip=_client_ip(request),
+            ))
+
+    return redirect("/settings?success=" + quote("تنظیمات ذخیره شد."))

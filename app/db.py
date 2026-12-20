@@ -39,8 +39,9 @@ Session = async_sessionmaker(
     expire_on_commit=False,
 )
 
-# Compatibility for obsolete columns left in databases from older releases.
-# Defaults prevent those unused columns from breaking current INSERT statements.
+# Obsolete columns left in databases from older releases (Gem). They are
+# NOT NULL without a default, which would break every INSERT, so they get
+# a default. They are no longer used.
 LEGACY_UNUSED_COLUMNS = (
     ("novix_users", "gem_balance"),
     ("novix_products", "price_gem"),
@@ -48,13 +49,45 @@ LEGACY_UNUSED_COLUMNS = (
 )
 
 
+def _default_clause(column, dialect) -> str:
+    default = column.server_default
+
+    if default is None:
+        return ""
+
+    arg = getattr(default, "arg", None)
+
+    if arg is None:
+        return ""
+
+    if isinstance(arg, str):
+        escaped = arg.replace("'", "''")
+        return f" DEFAULT '{escaped}'"
+
+    try:
+        compiled = arg.compile(
+            dialect=dialect,
+            compile_kwargs={"literal_binds": True},
+        )
+    except Exception:
+        return ""
+
+    return f" DEFAULT {compiled}"
+
+
 def _update_schema(conn):
+    """Bring an existing database up to date without losing any data.
+
+    create_all() only creates missing tables, so databases made by an
+    older release need the new columns (and their indexes) added here.
+    """
     inspector = inspect(conn)
     dialect = conn.dialect
     quote = dialect.identifier_preparer.quote
     existing = set(inspector.get_table_names())
+    is_postgres = dialect.name == "postgresql"
+    can_index = dialect.name in ("postgresql", "sqlite")
 
-    # Add columns that the models have but the database does not.
     for table in Base.metadata.sorted_tables:
         if table.name not in existing:
             continue
@@ -65,13 +98,26 @@ def _update_schema(conn):
             if column.name in present:
                 continue
 
+            default = _default_clause(column, dialect)
+            not_null = " NOT NULL" if default and not column.nullable else ""
+            if_not_exists = "IF NOT EXISTS " if is_postgres else ""
+
             ddl = (
                 f"ALTER TABLE {quote(table.name)} "
-                f"ADD COLUMN {quote(column.name)} "
-                f"{column.type.compile(dialect=dialect)}"
+                f"ADD COLUMN {if_not_exists}{quote(column.name)} "
+                f"{column.type.compile(dialect=dialect)}{default}{not_null}"
             )
             logger.info("Schema update: %s", ddl)
             conn.execute(text(ddl))
+
+            if column.index and can_index:
+                index_name = f"ix_{table.name}_{column.name}"
+                conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS {quote(index_name)} "
+                        f"ON {quote(table.name)} ({quote(column.name)})"
+                    )
+                )
 
     if dialect.name in ("postgresql", "mysql", "mariadb"):
         for table_name, column_name in LEGACY_UNUSED_COLUMNS:
