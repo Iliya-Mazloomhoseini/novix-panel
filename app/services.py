@@ -96,11 +96,30 @@ def approval_text(snap: Snap, code: str, resend: bool = False) -> str:
         lines.append(f"⏳ انقضای سرویس: {jdate(snap.expires, False)}")
 
     if code:
-        lines += [
-            "",
-            "🔑 <b>کد / کانفیگ شما:</b>",
-            f"<code>{escape(code)}</code>",
-        ]
+        if snap.product_type == "vpn":
+            lines += [
+                "",
+                "🔑 <b>کد / کانفیگ شما:</b>",
+                f"<code>{escape(code)}</code>",
+            ]
+        elif snap.product_type == "stars":
+            lines += [
+                "",
+                "⭐ <b>استارز شما با موفقیت شارژ شد!</b>",
+                f"<code>{escape(code)}</code>",
+            ]
+        elif snap.product_type == "premium":
+            lines += [
+                "",
+                "👑 <b>اشتراک پرمیوم شما فعال شد!</b>",
+                f"<code>{escape(code)}</code>",
+            ]
+        else:
+            lines += [
+                "",
+                "🔑 <b>اطلاعات سفارش شما:</b>",
+                f"<code>{escape(code)}</code>",
+            ]
 
     if snap.product_type == "vpn":
         lines += ["", "📡 دریافت دوباره: /subscription"]

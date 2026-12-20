@@ -299,7 +299,7 @@ async def telegram_download_file(file_id: str):
 
 
 # =========================================================
-# قالب اصلی پنل
+# قالب اصلی پنل (تم بنفش نئونی NO-VIX)
 # =========================================================
 
 def page_layout(content, active="dashboard", title="پنل مدیریت"):
@@ -313,13 +313,11 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
     ]
 
     nav = ""
-
     for url, key, label, icon in nav_items:
         selected = "active" if active == key else ""
-
         nav += f"""
         <a class="nav-link {selected}" href="{url}">
-            <span>{icon}</span><span>{label}</span>
+            <span class="nav-icon">{icon}</span><span>{label}</span>
         </a>
         """
 
@@ -329,47 +327,73 @@ def page_layout(content, active="dashboard", title="پنل مدیریت"):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{safe(title)} | No-vix</title>
-
+<title>{safe(title)} | No-Vix</title>
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap');
 
 :root {{
-    --bg:#090b16;
-    --panel:#111426;
-    --panel2:#171b31;
-    --border:rgba(255,255,255,.08);
-    --text:#f5f5ff;
-    --muted:#9ba1bd;
-    --purple:#8b5cf6;
+    --bg-1:#0a0620;
+    --bg-2:#1a0b3d;
+    --bg-3:#2d1b69;
+    --panel:rgba(30,20,70,.55);
+    --panel-solid:#1a1035;
+    --border:rgba(139,92,246,.25);
+    --border-glow:rgba(168,85,247,.5);
+    --text:#f0eaff;
+    --muted:#a89cc8;
+    --purple:#a855f7;
+    --violet:#7c3aed;
     --pink:#ec4899;
+    --cyan:#22d3ee;
+    --green:#34d399;
+    --yellow:#fbbf24;
+    --blue:#3b82f6;
+    --red:#f87171;
 }}
 
 * {{box-sizing:border-box}}
 
 body {{
     margin:0;
+    min-height:100vh;
     background:
-        radial-gradient(circle at 15% 10%,rgba(139,92,246,.13),transparent 30%),
-        radial-gradient(circle at 90% 80%,rgba(236,72,153,.08),transparent 30%),
-        var(--bg);
+        radial-gradient(ellipse at 20% 0%, rgba(124,58,237,.35), transparent 50%),
+        radial-gradient(ellipse at 80% 100%, rgba(236,72,153,.15), transparent 50%),
+        linear-gradient(160deg, #0a0620 0%, #150a35 40%, #1a0b3d 100%);
     color:var(--text);
     font-family:'Vazirmatn',sans-serif;
+    overflow-x:hidden;
+}}
+
+body::before {{
+    content:'';
+    position:fixed;
+    bottom:0; left:0; right:0;
+    height:45vh;
+    background:
+        linear-gradient(to top, rgba(88,28,135,.6) 0%, transparent 100%),
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 400'%3E%3Cpath fill='%231a0b3d' fill-opacity='0.8' d='M0,200 L200,100 L400,180 L600,80 L800,160 L1000,60 L1200,140 L1440,40 L1440,400 L0,400 Z'/%3E%3Cpath fill='%232d1b69' fill-opacity='0.5' d='M0,280 L300,180 L600,260 L900,160 L1200,240 L1440,180 L1440,400 L0,400 Z'/%3E%3C/svg%3E") no-repeat bottom;
+    background-size:cover;
+    z-index:0;
+    pointer-events:none;
 }}
 
 a {{color:inherit;text-decoration:none}}
 button,input,select,textarea {{font-family:inherit}}
 
-.app {{display:flex;min-height:100vh}}
+.app {{display:flex;min-height:100vh;position:relative;z-index:1}}
 
 .sidebar {{
-    width:250px;
-    background:rgba(17,20,38,.94);
+    width:260px;
+    background:linear-gradient(180deg, rgba(30,20,70,.75), rgba(15,8,40,.85));
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
     border-left:1px solid var(--border);
     padding:24px 16px;
     position:fixed;
     right:0;top:0;bottom:0;
     z-index:20;
+    box-shadow:-5px 0 40px rgba(124,58,237,.15);
 }}
 
 .brand {{
@@ -377,34 +401,68 @@ button,input,select,textarea {{font-family:inherit}}
     align-items:center;
     gap:12px;
     padding:8px 10px 28px;
-    font-size:21px;
-    font-weight:800;
+    font-size:22px;
+    font-weight:900;
+    letter-spacing:1px;
 }}
 
 .brand-icon {{
-    width:42px;height:42px;
+    width:44px;height:44px;
     border-radius:14px;
     display:grid;place-items:center;
     background:linear-gradient(135deg,var(--purple),var(--pink));
+    box-shadow:0 0 25px rgba(168,85,247,.6), inset 0 0 15px rgba(255,255,255,.2);
+    font-size:20px;
+    font-weight:900;
 }}
 
-.nav-title {{color:var(--muted);font-size:11px;padding:10px 12px}}
+.nav-title {{
+    color:var(--muted);
+    font-size:11px;
+    padding:10px 12px;
+    text-transform:uppercase;
+    letter-spacing:1px;
+}}
 
 .nav-link {{
     display:flex;gap:12px;align-items:center;
-    padding:13px 14px;margin:5px 0;
-    border-radius:12px;color:var(--muted);
+    padding:12px 14px;margin:5px 0;
+    border-radius:12px;
+    color:var(--muted);
+    transition:all .25s;
+    font-size:14px;
+    font-weight:500;
+    position:relative;
 }}
 
-.nav-link:hover,.nav-link.active {{
+.nav-icon {{font-size:18px;width:24px;text-align:center}}
+
+.nav-link:hover {{
     color:white;
-    background:linear-gradient(110deg,rgba(139,92,246,.24),rgba(236,72,153,.12));
-    border:1px solid rgba(139,92,246,.18);
+    background:rgba(139,92,246,.12);
+}}
+
+.nav-link.active {{
+    color:white;
+    background:linear-gradient(110deg, rgba(168,85,247,.35), rgba(236,72,153,.15));
+    border:1px solid rgba(168,85,247,.4);
+    box-shadow:0 0 20px rgba(168,85,247,.25), inset 0 0 20px rgba(168,85,247,.1);
+}}
+
+.nav-link.active::before {{
+    content:'';
+    position:absolute;
+    right:-1px;top:50%;
+    transform:translateY(-50%);
+    width:3px;height:60%;
+    background:var(--purple);
+    border-radius:3px;
+    box-shadow:0 0 10px var(--purple);
 }}
 
 .main {{
-    width:calc(100% - 250px);
-    margin-right:250px;
+    width:calc(100% - 260px);
+    margin-right:260px;
     padding:30px;
     min-width:0;
 }}
@@ -412,18 +470,53 @@ button,input,select,textarea {{font-family:inherit}}
 .topbar {{
     display:flex;justify-content:space-between;
     align-items:center;gap:15px;margin-bottom:28px;
+    padding:16px 22px;
+    background:var(--panel);
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+    border:1px solid var(--border);
+    border-radius:18px;
+    box-shadow:0 4px 30px rgba(0,0,0,.3);
 }}
 
-.topbar h1 {{margin:0;font-size:24px}}
+.topbar h1 {{
+    margin:0;font-size:22px;
+    background:linear-gradient(135deg, #fff, #c4b5fd);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+}}
+
 .muted {{color:var(--muted);font-size:13px}}
 
 .panel {{
-    background:linear-gradient(145deg,rgba(23,27,49,.95),rgba(17,20,38,.95));
+    background:var(--panel);
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
     border:1px solid var(--border);
-    border-radius:18px;padding:22px;margin-bottom:20px;
+    border-radius:18px;
+    padding:24px;
+    margin-bottom:20px;
+    box-shadow:0 8px 40px rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.05);
+    position:relative;
+    overflow:hidden;
 }}
 
-.panel h2 {{font-size:17px;margin:0 0 18px}}
+.panel::before {{
+    content:'';
+    position:absolute;
+    top:0;left:0;right:0;
+    height:1px;
+    background:linear-gradient(90deg, transparent, rgba(168,85,247,.6), transparent);
+}}
+
+.panel h2 {{
+    font-size:17px;
+    margin:0 0 18px;
+    display:flex;
+    align-items:center;
+    gap:8px;
+    color:#e9d5ff;
+}}
 
 .stats {{
     display:grid;
@@ -432,89 +525,162 @@ button,input,select,textarea {{font-family:inherit}}
 }}
 
 .stat {{
-    background:linear-gradient(145deg,#191d35,#111426);
+    background:linear-gradient(145deg, rgba(45,27,105,.7), rgba(26,11,61,.8));
+    backdrop-filter:blur(15px);
     border:1px solid var(--border);
-    border-radius:18px;padding:20px;
+    border-radius:18px;
+    padding:22px;
+    position:relative;
+    overflow:hidden;
+    transition:transform .25s, box-shadow .25s;
 }}
 
-.stat-icon {{font-size:24px;margin-bottom:12px}}
-.stat-value {{font-size:25px;font-weight:800;margin:5px 0}}
+.stat:hover {{
+    transform:translateY(-3px);
+    box-shadow:0 12px 40px rgba(139,92,246,.3);
+}}
+
+.stat::after {{
+    content:'';
+    position:absolute;
+    top:-20px;right:-20px;
+    width:80px;height:80px;
+    border-radius:50%;
+    background:radial-gradient(circle, rgba(168,85,247,.25), transparent 70%);
+}}
+
+.stat-icon {{
+    font-size:26px;
+    margin-bottom:12px;
+    width:52px;height:52px;
+    display:grid;place-items:center;
+    border-radius:14px;
+    background:rgba(168,85,247,.15);
+    border:1px solid rgba(168,85,247,.3);
+}}
+
+.stat-value {{
+    font-size:28px;
+    font-weight:900;
+    margin:5px 0;
+    background:linear-gradient(135deg, #fff, #c4b5fd);
+    -webkit-background-clip:text;
+    -webkit-text-fill-color:transparent;
+}}
+
 .stat-label {{color:var(--muted);font-size:13px}}
 
-.table-wrap {{overflow-x:auto}}
+.stat:nth-child(1) .stat-icon {{background:rgba(168,85,247,.15);border-color:rgba(168,85,247,.4)}}
+.stat:nth-child(2) .stat-icon {{background:rgba(52,211,153,.15);border-color:rgba(52,211,153,.4)}}
+.stat:nth-child(3) .stat-icon {{background:rgba(251,191,36,.15);border-color:rgba(251,191,36,.4)}}
+.stat:nth-child(4) .stat-icon {{background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.4)}}
+
+.table-wrap {{overflow-x:auto;border-radius:12px}}
 
 table {{width:100%;border-collapse:collapse;min-width:650px}}
 th,td {{
     padding:14px 12px;text-align:right;
-    border-bottom:1px solid var(--border);font-size:13px;
+    border-bottom:1px solid rgba(139,92,246,.12);
+    font-size:13px;
 }}
-th {{color:var(--muted);font-weight:500}}
-td {{color:#e8e9f5}}
+th {{
+    color:var(--muted);
+    font-weight:500;
+    background:rgba(139,92,246,.05);
+    font-size:12px;
+}}
+td {{color:#e8e0ff}}
 tr:last-child td {{border-bottom:0}}
+tbody tr {{transition:background .2s}}
+tbody tr:hover {{background:rgba(139,92,246,.08)}}
 
 .btn {{
-    border:0;border-radius:10px;padding:10px 15px;
-    color:white;background:linear-gradient(120deg,var(--purple),var(--pink));
+    border:0;border-radius:10px;padding:10px 16px;
+    color:white;
+    background:linear-gradient(120deg, var(--purple), var(--pink));
     cursor:pointer;font-size:13px;font-weight:600;
     display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    transition:all .2s;
+    box-shadow:0 4px 15px rgba(168,85,247,.3);
 }}
 
-.btn:hover {{filter:brightness(1.12)}}
-.btn.small {{padding:7px 10px;font-size:12px}}
-.btn.green {{background:#15803d}}
-.btn.red {{background:#b91c1c}}
-.btn.gray {{background:#343951}}
-.btn.yellow {{background:#a16207}}
-
-.btn:disabled {{
-    opacity:.4;
-    cursor:not-allowed;
+.btn:hover {{
+    filter:brightness(1.15);
+    box-shadow:0 6px 25px rgba(168,85,247,.5);
+    transform:translateY(-1px);
 }}
+
+.btn.small {{padding:7px 11px;font-size:12px}}
+.btn.green {{background:linear-gradient(120deg, #059669, #34d399);box-shadow:0 4px 15px rgba(52,211,153,.3)}}
+.btn.red {{background:linear-gradient(120deg, #b91c1c, #f87171);box-shadow:0 4px 15px rgba(248,113,113,.3)}}
+.btn.gray {{background:linear-gradient(120deg, #3730a3, #6366f1);box-shadow:0 4px 15px rgba(99,102,241,.3)}}
+.btn.yellow {{background:linear-gradient(120deg, #a16207, #fbbf24);box-shadow:0 4px 15px rgba(251,191,36,.3)}}
+.btn:disabled {{opacity:.4;cursor:not-allowed;box-shadow:none}}
 
 .actions,.form-actions {{display:flex;gap:7px;flex-wrap:wrap}}
 
 input,select,textarea {{
-    width:100%;background:#0c1020;
-    border:1px solid rgba(255,255,255,.12);
-    border-radius:11px;padding:12px 14px;
-    color:white;outline:none;margin:7px 0 15px;
+    width:100%;
+    background:rgba(10,6,32,.7);
+    border:1px solid rgba(139,92,246,.3);
+    border-radius:11px;
+    padding:12px 14px;
+    color:white;
+    outline:none;
+    margin:7px 0 15px;
+    transition:all .2s;
+    font-size:13px;
 }}
 
 textarea {{resize:vertical;line-height:1.9}}
 input:focus,select:focus,textarea:focus {{
     border-color:var(--purple);
-    box-shadow:0 0 0 3px rgba(139,92,246,.12);
+    box-shadow:0 0 0 3px rgba(168,85,247,.2), 0 0 20px rgba(168,85,247,.15);
+    background:rgba(10,6,32,.9);
 }}
 
-label {{color:#c5c8dc;font-size:13px}}
+input::placeholder,textarea::placeholder {{color:#6b5f8f}}
+
+label {{color:#c4b5fd;font-size:13px;font-weight:500}}
 .form-grid {{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
 
 .badge {{
-    display:inline-block;border-radius:20px;
-    padding:5px 10px;font-size:11px;background:#343951;
+    display:inline-block;
+    border-radius:20px;
+    padding:5px 12px;
+    font-size:11px;
+    font-weight:600;
+    background:rgba(139,92,246,.15);
+    border:1px solid rgba(139,92,246,.3);
 }}
-.badge.pending {{color:#fbbf24;background:rgba(245,158,11,.12)}}
-.badge.approved,.badge.completed {{color:#4ade80;background:rgba(34,197,94,.12)}}
-.badge.rejected,.badge.cancelled {{color:#f87171;background:rgba(239,68,68,.12)}}
+.badge.pending {{color:#fbbf24;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.3)}}
+.badge.approved,.badge.completed {{color:#4ade80;background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.3)}}
+.badge.rejected,.badge.cancelled {{color:#f87171;background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.3)}}
 
-.empty {{text-align:center;padding:35px;color:var(--muted)}}
+.empty {{text-align:center;padding:40px;color:var(--muted)}}
 .search {{display:flex;gap:10px;align-items:center}}
 .search input {{margin:0}}
 
 .notice {{
-    padding:13px 15px;border-radius:12px;margin-bottom:15px;
-    background:rgba(34,197,94,.12);color:#86efac;
-    border:1px solid rgba(34,197,94,.2);
+    padding:14px 16px;
+    border-radius:12px;
+    margin-bottom:15px;
+    background:rgba(34,197,94,.12);
+    color:#86efac;
+    border:1px solid rgba(34,197,94,.3);
     overflow-wrap:anywhere;
 }}
 .notice.error {{
-    background:rgba(239,68,68,.12);color:#fca5a5;
-    border-color:rgba(239,68,68,.2);
+    background:rgba(239,68,68,.12);
+    color:#fca5a5;
+    border-color:rgba(239,68,68,.3);
 }}
 
 .code-input {{
-    direction:ltr;text-align:left;
-    font-family:monospace;min-height:150px;
+    direction:ltr;
+    text-align:left;
+    font-family:monospace;
+    min-height:150px;
 }}
 
 .receipt-frame {{
@@ -535,6 +701,24 @@ label {{color:#c5c8dc;font-size:13px}}
 
 .mobile-menu {{display:none}}
 
+.mobile-nav {{
+    display:none;
+    background:var(--panel);
+    backdrop-filter:blur(20px);
+    border:1px solid var(--border);
+    border-radius:14px;
+    padding:10px;
+    margin-bottom:15px;
+}}
+.mobile-nav.open {{display:block}}
+.mobile-nav a {{display:block;padding:10px;color:var(--muted);border-radius:8px}}
+.mobile-nav a:hover {{background:rgba(139,92,246,.15);color:white}}
+
+::-webkit-scrollbar {{width:8px;height:8px}}
+::-webkit-scrollbar-track {{background:rgba(10,6,32,.5)}}
+::-webkit-scrollbar-thumb {{background:linear-gradient(var(--purple), var(--violet));border-radius:4px}}
+::-webkit-scrollbar-thumb:hover {{background:var(--pink)}}
+
 @media(max-width:1000px) {{
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr))}}
 }}
@@ -543,40 +727,36 @@ label {{color:#c5c8dc;font-size:13px}}
     .sidebar {{display:none}}
     .main {{width:100%;margin:0;padding:18px 13px}}
     .stats {{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
-    .stat {{padding:14px}}
-    .stat-value {{font-size:20px}}
-    .panel {{padding:15px}}
+    .stat {{padding:16px}}
+    .stat-value {{font-size:22px}}
+    .panel {{padding:16px}}
     .form-grid {{grid-template-columns:1fr;gap:0}}
-    .topbar h1 {{font-size:19px}}
+    .topbar h1 {{font-size:18px}}
+    .topbar {{padding:14px 16px}}
     .mobile-menu {{display:inline-flex}}
     .receipt-frame {{height:500px}}
 }}
-
-.mobile-nav {{
-    display:none;background:#171b31;
-    border:1px solid var(--border);
-    border-radius:14px;padding:10px;margin-bottom:15px;
-}}
-.mobile-nav.open {{display:block}}
-.mobile-nav a {{display:block;padding:10px;color:var(--muted)}}
 </style>
 </head>
-
 <body>
 <div class="app">
 
 <aside class="sidebar">
     <div class="brand">
         <div class="brand-icon">N</div>
-        <span>No-vix</span>
+        <span>NO-VIX</span>
     </div>
 
     <div class="nav-title">مدیریت فروشگاه</div>
     {nav}
 
     <div style="position:absolute;bottom:22px;right:16px;left:16px">
+        <div style="background:rgba(139,92,246,.1);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:10px;text-align:center">
+            <div style="font-size:20px;margin-bottom:4px">✈️</div>
+            <div style="font-size:11px;color:var(--muted);direction:ltr">@TheNoVix_bot</div>
+            <div style="font-size:10px;color:var(--muted);margin-top:2px">پشتیبانی بات</div>
+        </div>
         <a class="nav-link" href="/logout">🚪 خروج از پنل</a>
-        <div class="muted" style="padding:10px">No-vix Admin Panel</div>
     </div>
 </aside>
 
@@ -584,7 +764,7 @@ label {{color:#c5c8dc;font-size:13px}}
     <div class="topbar">
         <div>
             <h1>{safe(title)}</h1>
-            <div class="muted">مدیریت فروشگاه نوویکس</div>
+            <div class="muted">مدیریت حرفه‌ای فروشگاه ربات</div>
         </div>
 
         <button class="btn mobile-menu"
@@ -645,12 +825,10 @@ async def refresh_dynamic_prices():
                 for product in products:
                     supplier = float(product.supplier_price_usd or 0)
                     telegram = float(product.telegram_price_usd or 0)
-                    # Use the higher available source to avoid selling below either reference.
                     base_usd = max(supplier, telegram)
                     if base_usd > 0:
                         product.price_toman = int(round(base_usd * rate * (1 + margin / 100)))
     except Exception as exc:
-        # Do not overwrite any stored price when the API fails.
         print(f"[pricing] refresh failed; keeping previous prices: {exc}")
 
 
@@ -752,15 +930,12 @@ async def login_page(request: Request):
     return login_html()
 
 
-# حداکثر ۵ تلاش ناموفق در ۱۰ دقیقه برای هر IP؛ بعد از آن ورود قفل می‌شود.
 LOGIN_MAX_FAILS = 5
 LOGIN_WINDOW = 600.0
 _login_fails: dict[str, list[float]] = {}
 
 
 def _client_ip(request: Request) -> str:
-    # هدر X-Forwarded-For فقط وقتی معتبر است که TRUST_PROXY=1 باشد
-    # (پشت پروکسی هاست)، وگرنه قابل جعل است.
     trust = os.getenv("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes", "on")
     forwarded = request.headers.get("x-forwarded-for", "")
     if trust and forwarded:
@@ -892,21 +1067,16 @@ async def dashboard(request: Request):
             <div class="stat-label">سفارش‌های در انتظار</div>
         </div>
 
-    </div>
+        <div class="stat">
+            <div class="stat-icon">📦</div>
+            <div class="stat-value">{money(active_products or 0)}</div>
+            <div class="stat-label">محصول فعال</div>
+        </div>
 
-    <div class="panel">
-        <h2>وضعیت فروشگاه</h2>
-        <div class="stats">
-            <div class="stat">
-                <div class="stat-icon">📦</div>
-                <div class="stat-value">{money(active_products or 0)}</div>
-                <div class="stat-label">محصول فعال</div>
-            </div>
-            <div class="stat">
-                <div class="stat-icon">⚙️</div>
-                <div class="stat-value">فعال</div>
-                <div class="stat-label">وضعیت پنل</div>
-            </div>
+        <div class="stat">
+            <div class="stat-icon">⚙️</div>
+            <div class="stat-value">فعال</div>
+            <div class="stat-label">وضعیت پنل</div>
         </div>
     </div>
 
@@ -1255,7 +1425,6 @@ async def delete_product(
             product = await s.get(Product, product_id)
 
             if product:
-                # بررسی وجود سفارش‌های وابسته به محصول
                 result = await s.execute(
                     select(Order.id)
                     .where(Order.product_id == product_id)
@@ -1265,10 +1434,8 @@ async def delete_product(
                 has_orders = result.scalar_one_or_none() is not None
 
                 if has_orders:
-                    # حفظ سفارش‌های قدیمی و غیرفعال کردن محصول
                     product.is_active = False
                 else:
-                    # حذف واقعی فقط در صورت نداشتن سفارش
                     await s.delete(product)
 
     return redirect("/products")
@@ -1400,8 +1567,6 @@ async def view_order_receipt(
             detail=f"دریافت فیش از تلگرام ناموفق بود: {exc}",
         )
 
-    # نوع فایل را از تلگرام دریافت می‌کنیم.
-    # فایل به‌صورت inline به مرورگر ارسال می‌شود.
     filename = file_path.split("/")[-1]
     safe_filename = quote(filename)
 
@@ -1612,7 +1777,7 @@ async def order_detail(
     else:
         service_section = """
         <div class="panel">
-            <h2>محصول تلگرام پرمیوم</h2>
+            <h2>محصول تلگرام پرمیوم / استارز</h2>
             <p class="muted">
                 برای این نوع سفارش، بخش ارسال کانفیگ VPN غیرفعال است.
             </p>
@@ -1766,8 +1931,6 @@ async def send_order_config(
             f"/orders/{order_id}?error={quote(str(exc))}"
         )
 
-    # ابتدا اطلاعات در دیتابیس ذخیره می‌شوند.
-    # در صورت خطای ارسال، کانفیگ از بین نمی‌رود و می‌توان دوباره فرستاد.
     async with Session() as s:
         async with s.begin():
             order = await s.get(
@@ -1811,7 +1974,6 @@ async def send_order_config(
             f"/orders/{order_id}?error={quote(str(exc))}"
         )
 
-    # فقط بعد از ارسال موفق، وضعیت تکمیل می‌شود.
     async with Session() as s:
         async with s.begin():
             order = await s.get(
