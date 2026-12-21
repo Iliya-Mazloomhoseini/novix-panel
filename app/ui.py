@@ -17,6 +17,7 @@ STATUS_LABELS = {
 
 TYPE_LABELS = {
     "vpn": "🚀 VPN",
+    "national": "🇮🇷 نت ملی",
     "stars": "⭐ استارز",
     "premium": "👑 پرمیوم",
 }

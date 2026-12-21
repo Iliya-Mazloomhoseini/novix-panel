@@ -11,6 +11,7 @@ from app.db import Session
 from app.models import (
     ALL_STATUSES,
     OPEN_STATUSES,
+    CONFIG_TYPES,
     PRODUCT_TYPES,
     Order,
     Product,
@@ -25,7 +26,7 @@ from app.utils import TZ, jdate, parse_int
 logger = logging.getLogger(__name__)
 
 LINE = "〰️〰️〰️〰️〰️〰️"
-TYPE_ICONS = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}
+TYPE_ICONS = {"vpn": "🚀", "national": "🇮🇷", "stars": "⭐", "premium": "👑"}
 
 MAX_INT = 2_147_483_647
 MAX_BIGINT = 9_223_372_036_854_775_807
@@ -102,6 +103,12 @@ def approval_text(snap: Snap, code: str, resend: bool = False) -> str:
                 "🔑 <b>کد / کانفیگ شما:</b>",
                 f"<code>{escape(code)}</code>",
             ]
+        elif snap.product_type == "national":
+            lines += [
+                "",
+                "🇮🇷 <b>کانفیگ نت ملی شما:</b>",
+                f"<code>{escape(code)}</code>",
+            ]
         elif snap.product_type == "stars":
             lines += [
                 "",
@@ -121,7 +128,7 @@ def approval_text(snap: Snap, code: str, resend: bool = False) -> str:
                 f"<code>{escape(code)}</code>",
             ]
 
-    if snap.product_type == "vpn":
+    if snap.product_type in CONFIG_TYPES:
         lines += ["", "📡 دریافت دوباره: /subscription"]
 
     lines += ["", f"از خریدت ممنونیم 💙 {escape(settings.brand)}"]
@@ -209,7 +216,7 @@ async def approve_order(
         if order.status not in OPEN_STATUSES:
             return Outcome(False, "این سفارش قبلاً بررسی شده است.")
 
-        is_vpn = order.product_type == "vpn"
+        is_vpn = order.product_type in CONFIG_TYPES
 
     if is_vpn and not allow_vpn:
         return Outcome(
@@ -289,7 +296,7 @@ async def resend_config(order_id: int) -> Outcome:
 
         if (
             order is None
-            or order.product_type != "vpn"
+            or order.product_type not in CONFIG_TYPES
             or order.status != Status.COMPLETED
             or not order.config_encrypted
         ):
@@ -348,7 +355,6 @@ def _order_conditions(status: str, ptype: str, q: str):
         parts = [
             User.username.ilike(like),
             User.first_name.ilike(like),
-            User.phone.ilike(like),
             Order.product_name.ilike(like),
             Order.recipient.ilike(like),
         ]
@@ -363,11 +369,6 @@ def _order_conditions(status: str, ptype: str, q: str):
 
             if number <= MAX_BIGINT:
                 parts.append(Order.telegram_id == number)
-
-            stripped = digits.lstrip("0")
-
-            if stripped:
-                parts.append(User.phone.ilike(f"%{stripped}%"))
 
         conditions.append(or_(*parts))
 
@@ -477,7 +478,6 @@ async def dashboard_stats() -> dict:
 
         return {
             "users": await count(User),
-            "users_phone": await count(User, User.phone.is_not(None)),
             "open": await count(Order, Order.status.in_(OPEN_STATUSES)),
             "completed": await count(Order, Order.status == Status.COMPLETED),
             "today": await count(Order, Order.created_at >= today),
@@ -506,7 +506,6 @@ def _user_conditions(q: str):
     parts = [
         User.username.ilike(like),
         User.first_name.ilike(like),
-        User.phone.ilike(like),
     ]
 
     digits = q.lstrip("#")
@@ -516,11 +515,6 @@ def _user_conditions(q: str):
 
         if number <= MAX_BIGINT:
             parts.append(User.telegram_id == number)
-
-        stripped = digits.lstrip("0")
-
-        if stripped:
-            parts.append(User.phone.ilike(f"%{stripped}%"))
 
     return [or_(*parts)]
 
@@ -561,20 +555,6 @@ async def get_user_by_id(user_id: int):
 
     async with Session() as session:
         return await session.get(User, user_id)
-
-
-async def same_phone_users(phone: str, exclude_telegram_id: int):
-    if not phone:
-        return []
-
-    async with Session() as session:
-        result = await session.execute(
-            select(User).where(
-                User.phone == phone,
-                User.telegram_id != exclude_telegram_id,
-            )
-        )
-        return list(result.scalars().all())
 
 
 # --------------------------------------------------

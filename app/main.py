@@ -28,7 +28,10 @@ from starlette.middleware.sessions import SessionMiddleware
 from sqlalchemy import select, func, desc
 
 from app.db import Session, init_db
-from app.models import AuditLog, User, Order, Product, PricingSettings, Setting
+from app.models import (
+    AuditLog, User, Order, Product, PricingSettings, Setting,
+    PRODUCT_TYPES, CONFIG_TYPES,
+)
 
 
 # =========================================================
@@ -1244,7 +1247,7 @@ async def dashboard(request: Request):
     order_cards = ""
 
     for order in recent_orders:
-        type_icon = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}.get(
+        type_icon = {"vpn": "🚀", "national": "🇮🇷", "stars": "⭐", "premium": "👑"}.get(
             order.product_type, "🛒"
         )
 
@@ -1560,13 +1563,14 @@ async def products_page(request: Request):
                     <label>نوع محصول</label>
                     <select name="product_type" required>
                         <option value="vpn">VPN</option>
+                        <option value="national">کانفیگ نت ملی</option>
                         <option value="stars">Telegram Stars</option>
                         <option value="premium">Telegram Premium</option>
                     </select>
                 </div>
 
                 <div>
-                    <label>قیمت دستی به تومان (برای VPN)</label>
+                    <label>قیمت دستی به تومان (برای VPN و نت ملی)</label>
                     <input name="price_toman" type="number"
                         min="0" value="0">
                 </div>
@@ -1629,7 +1633,7 @@ async def add_product(
         return check
 
     if (
-        product_type not in ("vpn", "stars", "premium")
+        product_type not in PRODUCT_TYPES
         or price_toman < 0
     ):
         return redirect("/products")
@@ -1680,6 +1684,10 @@ async def edit_product_page(
                 <option value="vpn"
                     {"selected" if product.product_type == "vpn" else ""}>
                     VPN
+                </option>
+                <option value="national"
+                    {"selected" if product.product_type == "national" else ""}>
+                    کانفیگ نت ملی
                 </option>
                 <option value="stars"
                     {"selected" if product.product_type == "stars" else ""}>
@@ -1741,7 +1749,7 @@ async def edit_product(
         return check
 
     if (
-        product_type not in ("vpn", "stars", "premium")
+        product_type not in PRODUCT_TYPES
         or price_toman < 0
     ):
         return redirect("/products")
@@ -1831,7 +1839,7 @@ async def orders_page(request: Request):
     cards = ""
 
     for order in orders:
-        type_icon = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}.get(
+        type_icon = {"vpn": "🚀", "national": "🇮🇷", "stars": "⭐", "premium": "👑"}.get(
             order.product_type, "🛒"
         )
 
@@ -1986,7 +1994,10 @@ async def order_detail(
         return redirect("/orders")
 
     is_vpn = (
-        str(order.product_type).lower() == "vpn"
+        str(order.product_type).lower() in CONFIG_TYPES
+    )
+    service_label = (
+        "نت ملی" if order.product_type == "national" else "VPN"
     )
 
     has_config = bool(order.config_encrypted)
@@ -2079,7 +2090,7 @@ async def order_detail(
 
         service_section = f"""
         <div class="panel">
-            <h2>🔐 تحویل سرویس VPN</h2>
+            <h2>🔐 تحویل سرویس {service_label}</h2>
 
             <p class="muted">
                 کانفیگ را وارد کن. ابتدا اطلاعات در دیتابیس ذخیره
@@ -2091,13 +2102,13 @@ async def order_detail(
                 action="/orders/{order.id}/send-config"
                 onsubmit="return confirm('کانفیگ برای مشتری ارسال شود؟')">
 
-                <label>کانفیگ یا لینک اتصال VPN</label>
+                <label>کانفیگ یا لینک اتصال {service_label}</label>
 
                 <textarea
                     class="code-input"
                     name="config"
                     rows="8"
-                    placeholder="کانفیگ VPN را اینجا قرار بده..."
+                    placeholder="کانفیگ {service_label} را اینجا قرار بده..."
                     required></textarea>
 
                 <div class="form-grid">
@@ -2152,7 +2163,7 @@ async def order_detail(
         <div class="panel">
             <h2>محصول تلگرام پرمیوم / استارز</h2>
             <p class="muted">
-                برای این نوع سفارش، بخش ارسال کانفیگ VPN غیرفعال است.
+                برای این نوع سفارش، بخش ارسال کانفیگ (VPN / نت ملی) غیرفعال است.
             </p>
         </div>
         """
@@ -2311,19 +2322,22 @@ async def send_order_config(
             if order is None:
                 return redirect("/orders")
 
-            if str(order.product_type).lower() != "vpn":
+            if str(order.product_type).lower() not in CONFIG_TYPES:
                 return redirect(
-                    f"/orders/{order_id}?error=این سفارش از نوع VPN نیست."
+                    f"/orders/{order_id}?error=این سفارش نیازی به کانفیگ ندارد."
                 )
 
             telegram_id = order.telegram_id
+            service_label = (
+                "نت ملی" if order.product_type == "national" else "VPN"
+            )
 
             order.config_encrypted = encrypted
             order.service_started_at = started
             order.service_expires_at = expires
 
     message = (
-        "✅ سرویس VPN شما آماده شد.\n\n"
+        f"✅ سرویس {service_label} شما آماده شد.\n\n"
         f"شماره سفارش: {order_id}\n"
         f"شروع سرویس: {started_at}\n"
         f"انقضای سرویس: {expires_at}\n\n"
@@ -2380,10 +2394,14 @@ async def resend_order_config(
         if not order:
             return redirect("/orders")
 
-        if str(order.product_type).lower() != "vpn":
+        if str(order.product_type).lower() not in CONFIG_TYPES:
             return redirect(
-                f"/orders/{order_id}?error=این سفارش VPN نیست."
+                f"/orders/{order_id}?error=این سفارش نیازی به کانفیگ ندارد."
             )
+
+        service_label = (
+            "نت ملی" if order.product_type == "national" else "VPN"
+        )
 
         if not order.config_encrypted:
             return redirect(
@@ -2426,7 +2444,7 @@ async def resend_order_config(
         )
 
     message = (
-        "🔁 ارسال مجدد اطلاعات سرویس VPN\n\n"
+        f"🔁 ارسال مجدد اطلاعات سرویس {service_label}\n\n"
         f"شماره سفارش: {order_id}\n"
         f"شروع سرویس: {started}\n"
         f"انقضای سرویس: {expires}\n\n"
@@ -2641,7 +2659,7 @@ async def pricing_page(request: Request):
       <p><b>آخرین دریافت:</b> {safe(updated)}</p>
       <p><b>منبع:</b> نرخ‌آرا (NerkhAra) — دلار بازار آزاد تهران</p>
       <form method="post" action="/pricing/refresh"><button class="btn">به‌روزرسانی همین حالا</button></form>
-      <small>اگر API قطع باشد، قیمت قبلی حفظ می‌شود. VPN تحت تأثیر این سیستم نیست.</small>
+      <small>اگر API قطع باشد، قیمت قبلی حفظ می‌شود. VPN و نت ملی تحت تأثیر این سیستم نیستند.</small>
     </div>
     <div class="panel">
       <h2>منابع قیمت محصولات</h2>
@@ -2763,7 +2781,7 @@ def receipt_channel_text(order, user) -> str:
     else:
         who = f"***{str(order.telegram_id)[-3:]}"
 
-    icons = {"vpn": "🚀", "stars": "⭐", "premium": "👑"}
+    icons = {"vpn": "🚀", "national": "🇮🇷", "stars": "⭐", "premium": "👑"}
     icon = icons.get(order.product_type, "🛒")
 
     return (
